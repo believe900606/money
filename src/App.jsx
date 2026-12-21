@@ -253,12 +253,12 @@ export default function App() {
               setSelectedCategory('');
             }}
           >
-            <option value="">最新月份（{activeMonth}）</option>
-            {months.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
+<option value="">最新月份（{formatMonthLabel(activeMonth)}）</option>
+                    {months.map((m) => (
+                      <option key={m} value={m}>
+                        {formatMonthLabel(m)}
+                      </option>
+                    ))}
           </select>
           <button className="primary" onClick={openAddModal}>+ 新增消費</button>
           <button className="soft" onClick={() => setShowBatchModal(true)}>集運分攤</button>
@@ -296,7 +296,7 @@ export default function App() {
           <div className="card">
             <div className="kpi-label">{activePage}・當月支出（落地成本）</div>
             <div className="kpi-value">${totalExpense.toLocaleString()}</div>
-            <div className="kpi-note">{activeMonth}・排除母項</div>
+<div className="kpi-note">{formatMonthLabel(activeMonth)}·排除母項</div>
           </div>
           <div className="card">
             <div className="kpi-label">帳單金額合計（對卡費）</div>
@@ -312,7 +312,7 @@ export default function App() {
 
         <section className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h3 style={{ margin: 0 }}>{activePage}・消費類別（{activeMonth}）</h3>
+<h3 style={{ margin: 0 }}>{activePage}・消費類別 ({formatMonthLabel(activeMonth)})</h3>
             {selectedCategory && (
               <button className="soft" onClick={() => setSelectedCategory('')}>
                 清除篩選：{selectedCategory}
