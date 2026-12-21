@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+
 function formatMonthLabel(raw) {
   if (!raw) return '';
   const str = String(raw).trim();
@@ -19,6 +20,28 @@ function formatMonthLabel(raw) {
   }
   return str;
 }
+
+function formatDateLabel(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const ymdMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymdMatch) {
+    return `${ymdMatch[2].padStart(2, '0')}/${ymdMatch[3].padStart(2, '0')}`;
+  }
+  const d = raw instanceof Date ? raw : new Date(str);
+  if (!Number.isNaN(d.getTime())) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Taipei',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (month && day) return `${month}/${day}`;
+  }
+  return str;
+}
+
 const DEFAULT_SYNC_URL =
   'https://script.google.com/macros/s/AKfycbwIgy9cqaskybYOKzxpAY6fvaHpL05wPXwSPrV79ZDGVsIrD2eEeRxfxqhsByXHX4Q/exec';
 
@@ -272,12 +295,12 @@ export default function App() {
               setSelectedCategory('');
             }}
           >
-<option value="">最新月份（{formatMonthLabel(activeMonth)}）</option>
-                    {months.map((m) => (
-                      <option key={m} value={m}>
-                        {formatMonthLabel(m)}
-                      </option>
-                    ))}
+            <option value="">最新月份（{formatMonthLabel(activeMonth)}）</option>
+            {months.map((m) => (
+              <option key={m} value={m}>
+                {formatMonthLabel(m)}
+              </option>
+            ))}
           </select>
           <button className="primary" onClick={openAddModal}>+ 新增消費</button>
           <button className="soft" onClick={() => setShowBatchModal(true)}>集運分攤</button>
@@ -315,7 +338,7 @@ export default function App() {
           <div className="card">
             <div className="kpi-label">{activePage}・當月支出（落地成本）</div>
             <div className="kpi-value">${totalExpense.toLocaleString()}</div>
-<div className="kpi-note">{formatMonthLabel(activeMonth)}·排除母項</div>
+            <div className="kpi-note">{formatMonthLabel(activeMonth)}·排除母項</div>
           </div>
           <div className="card">
             <div className="kpi-label">帳單金額合計（對卡費）</div>
@@ -331,7 +354,7 @@ export default function App() {
 
         <section className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-<h3 style={{ margin: 0 }}>{activePage}・消費類別 ({formatMonthLabel(activeMonth)})</h3>
+            <h3 style={{ margin: 0 }}>{activePage}・消費類別 ({formatMonthLabel(activeMonth)})</h3>
             {selectedCategory && (
               <button className="soft" onClick={() => setSelectedCategory('')}>
                 清除篩選：{selectedCategory}
@@ -393,49 +416,82 @@ export default function App() {
             </div>
           </section>
         ) : (
-          <section className="card table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>日期</th>
-                  <th>通路</th>
-                  <th>層級</th>
-                  <th>大類</th>
-                  <th>細節小類</th>
-                  <th>商品</th>
-                  <th>物流編號</th>
-                  <th className="num">帳單金額</th>
-                  <th className="num">運費</th>
-                  <th className="num">落地成本</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.length ? (
-                  visibleRows.map((r) => (
-                    <tr key={r.id}>
-                      <td>{r.date}</td>
-                      <td>{r.channel}</td>
-                      <td><span className={`badge ${r.level}`}>{r.level}</span></td>
-                      <td>{r.category}</td>
-                      <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
-                      <td>{r.item}</td>
-                      <td>{r.tracking || '—'}</td>
-                      <td className="num">{Number(r.amount || 0).toLocaleString()}</td>
-                      <td className="num">{Number(r.shipping || 0).toLocaleString()}</td>
-                      <td className="num"><strong>{landedCost(r).toLocaleString()}</strong></td>
-                      <td><button className="soft" onClick={() => handleDelete(r.id)}>刪除</button></td>
-                    </tr>
-                  ))
-                ) : (
+          <section className="card">
+            <div className="tx-card-list">
+              {visibleRows.length ? (
+                visibleRows.map((r) => (
+                  <article className="tx-card" key={r.id}>
+                    <div className="tx-card-top">
+                      <span className="tx-date">{formatDateLabel(r.date)}</span>
+                      <span className="tx-amount">${landedCost(r).toLocaleString()}</span>
+                    </div>
+                    <div className="tx-title">{r.item}</div>
+                    <div className="tx-meta">
+                      <span className="tx-badge">{r.channel}</span>
+                      <span className={`badge ${r.level}`}>{r.level}</span>
+                      <span>
+                        {r.category}
+                        {r.subcategory ? ` / ${r.subcategory}` : ''}
+                      </span>
+                    </div>
+                    <div className="tx-card-bottom">
+                      <span className="tx-sub">
+                        帳單 ${Number(r.amount || 0).toLocaleString()}・運費 ${Number(r.shipping || 0).toLocaleString()}
+                        {r.tracking ? `・${r.tracking}` : ''}
+                      </span>
+                      <button className="soft" onClick={() => handleDelete(r.id)}>刪除</button>
+                    </div>
+                  </article>
+                ))
+              ) : (
+                <div style={{ color: 'var(--muted)' }}>此分頁該月份沒有紀錄</div>
+              )}
+            </div>
+
+            <div className="tx-table-wrap table-wrap">
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan={11} style={{ color: 'var(--muted)' }}>
-                      此分頁該月份沒有紀錄
-                    </td>
+                    <th>日期</th>
+                    <th>通路</th>
+                    <th>層級</th>
+                    <th>大類</th>
+                    <th>細節小類</th>
+                    <th>商品</th>
+                    <th>物流編號</th>
+                    <th className="num">帳單金額</th>
+                    <th className="num">運費</th>
+                    <th className="num">落地成本</th>
+                    <th />
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {visibleRows.length ? (
+                    visibleRows.map((r) => (
+                      <tr key={r.id}>
+                        <td>{formatDateLabel(r.date)}</td>
+                        <td>{r.channel}</td>
+                        <td><span className={`badge ${r.level}`}>{r.level}</span></td>
+                        <td>{r.category}</td>
+                        <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
+                        <td>{r.item}</td>
+                        <td>{r.tracking || '—'}</td>
+                        <td className="num">{Number(r.amount || 0).toLocaleString()}</td>
+                        <td className="num">{Number(r.shipping || 0).toLocaleString()}</td>
+                        <td className="num"><strong>{landedCost(r).toLocaleString()}</strong></td>
+                        <td><button className="soft" onClick={() => handleDelete(r.id)}>刪除</button></td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={11} style={{ color: 'var(--muted)' }}>
+                        此分頁該月份沒有紀錄
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
       </main>
