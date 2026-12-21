@@ -1,5 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
-
+function formatMonthLabel(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const ymMatch = str.match(/^(\d{4})[-/](\d{1,2})/);
+  if (ymMatch) {
+    return `${ymMatch[1]}/${ymMatch[2].padStart(2, '0')}`;
+  }
+  const d = raw instanceof Date ? raw : new Date(str);
+  if (!Number.isNaN(d.getTime())) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Taipei',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(d);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    if (year && month) return `${year}/${month}`;
+  }
+  return str;
+}
 const DEFAULT_SYNC_URL =
   'https://script.google.com/macros/s/AKfycbwIgy9cqaskybYOKzxpAY6fvaHpL05wPXwSPrV79ZDGVsIrD2eEeRxfxqhsByXHX4Q/exec';
 
