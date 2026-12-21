@@ -74,7 +74,7 @@ const EMPTY_FORM = {
 };
 
 function landedCost(row) {
-  if (row.level === '母項' || row.category === '集運中轉') return 0;
+  if (row.category === '集運中轉') return 0;
   return Number(row.amount || 0) + Number(row.fee || 0) + Number(row.shipping || 0);
 }
 
@@ -125,6 +125,7 @@ export default function App() {
   const [activePage, setActivePage] = useState('首頁');
   const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [expandedIds, setExpandedIds] = useState([]);
 
   const [showTxModal, setShowTxModal] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -173,19 +174,27 @@ export default function App() {
     return map;
   }, [pageRows]);
 
-  const visibleRows = useMemo(
-    () =>
-      selectedCategory ? pageRows.filter((r) => r.category === selectedCategory) : pageRows,
-    [pageRows, selectedCategory]
-  );
+  const visibleRows = useMemo(() => {
+    const base = selectedCategory
+      ? pageRows.filter((r) => r.category === selectedCategory)
+      : pageRows;
+
+    return [...base].sort((a, b) => {
+      if (activePage === '全消費') {
+        const aIsLoan = a.category === '分期 / 貸款' ? 0 : 1;
+        const bIsLoan = b.category === '分期 / 貸款' ? 0 : 1;
+        if (aIsLoan !== bIsLoan) return aIsLoan - bIsLoan;
+      }
+
+      const dateDiff = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateDiff !== 0) return dateDiff;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+  }, [pageRows, selectedCategory, activePage]);
 
   const totalExpense = pageRows.reduce((s, r) => s + landedCost(r), 0);
-  const totalCard = pageRows
-    .filter((r) => r.level !== '細項')
-    .reduce((s, r) => s + Number(r.amount || 0), 0);
-  const totalShipping = pageRows
-    .filter((r) => r.level !== '母項')
-    .reduce((s, r) => s + Number(r.shipping || 0), 0);
+  const totalCard = pageRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const totalShipping = pageRows.reduce((s, r) => s + Number(r.shipping || 0), 0);
 
   const batchPreview = useMemo(
     () => calcLargestRemainder(batchFee, batchWeight, batchText),
@@ -243,6 +252,12 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [pullFromCloud]);
 
+  function toggleExpand(id) {
+    setExpandedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
   function openAddModal() {
     setForm({
       ...EMPTY_FORM,
@@ -259,6 +274,7 @@ export default function App() {
       {
         id: String(Date.now()),
         ...form,
+        level: '單筆',
         subcategory: form.subcategory.trim(),
         item: form.item.trim(),
         tracking: form.tracking.trim(),
@@ -277,6 +293,7 @@ export default function App() {
   async function handleDelete(id) {
     const next = records.filter((r) => r.id !== id);
     setRecords(next);
+    setExpandedIds((prev) => prev.filter((item) => item !== id));
     await pushToCloud(next);
   }
 
@@ -354,12 +371,12 @@ export default function App() {
           <div className="card">
             <div className="kpi-label">{activePage}・當月支出（落地成本）</div>
             <div className="kpi-value">${totalExpense.toLocaleString()}</div>
-            <div className="kpi-note">{formatMonthLabel(activeMonth)}·排除母項</div>
+            <div className="kpi-note">{formatMonthLabel(activeMonth)}·全部紀錄合計</div>
           </div>
           <div className="card">
             <div className="kpi-label">帳單金額合計（對卡費）</div>
             <div className="kpi-value">${totalCard.toLocaleString()}</div>
-            <div className="kpi-note">排除細項</div>
+            <div className="kpi-note">當月帳單總額</div>
           </div>
           <div className="card">
             <div className="kpi-label">分攤運費合計</div>
@@ -435,30 +452,56 @@ export default function App() {
           <section className="card">
             <div className="tx-card-list">
               {visibleRows.length ? (
-                visibleRows.map((r) => (
-                  <article className="tx-card" key={r.id}>
-                    <div className="tx-card-top">
-                      <span className="tx-date">{formatDateLabel(r.date)}</span>
-                      <span className="tx-amount">${landedCost(r).toLocaleString()}</span>
-                    </div>
-                    <div className="tx-title">{r.item}</div>
-                    <div className="tx-meta">
-                      <span className="tx-badge">{r.channel}</span>
-                      <span className={`badge ${r.level}`}>{r.level}</span>
-                      <span>
-                        {r.category}
-                        {r.subcategory ? ` / ${r.subcategory}` : ''}
-                      </span>
-                    </div>
-                    <div className="tx-card-bottom">
-                      <span className="tx-sub">
-                        帳單 ${Number(r.amount || 0).toLocaleString()}・運費 ${Number(r.shipping || 0).toLocaleString()}
-                        {r.tracking ? `・${r.tracking}` : ''}
-                      </span>
-                      <button className="soft" onClick={() => handleDelete(r.id)}>刪除</button>
-                    </div>
-                  </article>
-                ))
+                visibleRows.map((r) => {
+                  const isOpen = expandedIds.includes(r.id);
+                  return (
+                    <article
+                      className={`tx-card ${isOpen ? 'is-open' : ''}`}
+                      key={r.id}
+                      onClick={() => toggleExpand(r.id)}
+                    >
+                      <div className="tx-card-top">
+                        <span className="tx-date">{formatDateLabel(r.date)}</span>
+                        <span className="tx-amount">${landedCost(r).toLocaleString()}</span>
+                      </div>
+                      <div className="tx-title">{r.item}</div>
+                      <div className="tx-meta">
+                        <span className="tx-badge">{r.channel}</span>
+                        <span className="tx-badge">{r.category || '未分類'}</span>
+                        <span className="tx-expand-hint">{isOpen ? '收合 ▲' : '明細 ▼'}</span>
+                      </div>
+
+                      {isOpen && (
+                        <div className="tx-card-detail" onClick={(e) => e.stopPropagation()}>
+                          <div className="tx-detail-row">
+                            <span>細節小類</span>
+                            <strong>{r.subcategory || '—'}</strong>
+                          </div>
+                          <div className="tx-detail-row">
+                            <span>帳單金額 / 運費</span>
+                            <strong>
+                              ${Number(r.amount || 0).toLocaleString()} / ${Number(r.shipping || 0).toLocaleString()}
+                            </strong>
+                          </div>
+                          <div className="tx-detail-row">
+                            <span>手續費</span>
+                            <strong>${Number(r.fee || 0).toLocaleString()}</strong>
+                          </div>
+                          {r.tracking && (
+                            <div className="tx-detail-row">
+                              <span>物流編號</span>
+                              <strong>{r.tracking}</strong>
+                            </div>
+                          )}
+                          <div className="tx-card-bottom">
+                            <span className="tx-sub">歸屬月：{formatMonthLabel(r.month)}</span>
+                            <button className="soft" onClick={() => handleDelete(r.id)}>刪除</button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
               ) : (
                 <div style={{ color: 'var(--muted)' }}>此分頁該月份沒有紀錄</div>
               )}
@@ -470,7 +513,6 @@ export default function App() {
                   <tr>
                     <th>日期</th>
                     <th>通路</th>
-                    <th>層級</th>
                     <th>大類</th>
                     <th>細節小類</th>
                     <th>商品</th>
@@ -487,7 +529,6 @@ export default function App() {
                       <tr key={r.id}>
                         <td>{formatDateLabel(r.date)}</td>
                         <td>{r.channel}</td>
-                        <td><span className={`badge ${r.level}`}>{r.level}</span></td>
                         <td>{r.category}</td>
                         <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
                         <td>{r.item}</td>
@@ -500,7 +541,7 @@ export default function App() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={11} style={{ color: 'var(--muted)' }}>
+                      <td colSpan={10} style={{ color: 'var(--muted)' }}>
                         此分頁該月份沒有紀錄
                       </td>
                     </tr>
@@ -532,21 +573,13 @@ export default function App() {
                 </select>
               </label>
               <label>
-                層級
-                <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
-                  <option value="單筆">單筆</option>
-                  <option value="母項">母項</option>
-                  <option value="細項">細項</option>
-                </select>
-              </label>
-              <label>
                 消費類別（大類）
                 <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                   {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </label>
               <label>
-                細節小類（獨立欄位）
+                細節小類（展開後顯示）
                 <input
                   type="text"
                   placeholder="例如：貓砂、早餐、分期第2期"
