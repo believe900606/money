@@ -333,7 +333,7 @@ export default function App() {
               setSelectedCategory('');
             }}
           >
-            <option value="">最新月份（{formatMonthLabel(activeMonth)}）</option>
+            <option value="">月份（{formatMonthLabel(activeMonth)}）</option>
             {months.map((m) => (
               <option key={m} value={m}>
                 {formatMonthLabel(m)}
