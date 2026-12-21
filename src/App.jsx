@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 function formatMonthLabel(raw) {
   if (!raw) return '';
@@ -120,8 +120,8 @@ export default function App() {
       return [];
     }
   });
-  const [syncUrl, setSyncUrl] = useState(() => localStorage.getItem(STORAGE_URL) || DEFAULT_SYNC_URL);
-  const [status, setStatus] = useState('本機快取就緒');
+  const [syncUrl] = useState(() => localStorage.getItem(STORAGE_URL) || DEFAULT_SYNC_URL);
+  const [status, setStatus] = useState('自動同步中...');
   const [activePage, setActivePage] = useState('首頁');
   const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -134,8 +134,8 @@ export default function App() {
   const [batchWeight, setBatchWeight] = useState(12);
   const [batchText, setBatchText] = useState('YT0725082837845,0.34');
 
-  const [showSyncModal, setShowSyncModal] = useState(false);
-  const [draftUrl, setDraftUrl] = useState(syncUrl);
+  const hasPulledRef = useRef(false);
+  const isSyncingRef = useRef(false);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_RECORDS, JSON.stringify(records));
@@ -192,9 +192,30 @@ export default function App() {
     [batchFee, batchWeight, batchText]
   );
 
-  async function pushToCloud(nextRecords = records) {
+  const pullFromCloud = useCallback(async (silent = false) => {
+    if (!syncUrl || isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    if (!silent) setStatus('自動同步中...');
+    try {
+      const sep = syncUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${syncUrl}${sep}_t=${Date.now()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || '讀取失敗');
+      const nextRecords = data.records || [];
+      setRecords(nextRecords);
+      hasPulledRef.current = true;
+      setStatus(`已同步最新資料（${nextRecords.length} 筆）`);
+    } catch (err) {
+      setStatus(`同步失敗：${err.message}`);
+    } finally {
+      isSyncingRef.current = false;
+    }
+  }, [syncUrl]);
+
+  const pushToCloud = useCallback(async (nextRecords) => {
     if (!syncUrl) return;
-    setStatus('同步上傳中...');
+    if (!hasPulledRef.current && nextRecords.length === 0) return;
+    setStatus('自動儲存中...');
     try {
       await fetch(syncUrl, {
         method: 'POST',
@@ -204,23 +225,23 @@ export default function App() {
       });
       setStatus(`已同步至試算表（${new Date().toLocaleTimeString()}）`);
     } catch (err) {
-      setStatus(`上傳失敗：${err.message}`);
+      setStatus(`儲存失敗：${err.message}`);
     }
-  }
+  }, [syncUrl]);
 
-  async function pullFromCloud() {
-    if (!syncUrl) return;
-    setStatus('從試算表下載中...');
-    try {
-      const res = await fetch(syncUrl);
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || '讀取失敗');
-      setRecords(data.records || []);
-      setStatus(`已同步最新資料（${(data.records || []).length} 筆）`);
-    } catch (err) {
-      setStatus(`下載失敗：${err.message}`);
-    }
-  }
+  useEffect(() => {
+    pullFromCloud(false);
+  }, [pullFromCloud]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        pullFromCloud(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [pullFromCloud]);
 
   function openAddModal() {
     setForm({
@@ -303,18 +324,6 @@ export default function App() {
             ))}
           </select>
           <button className="primary" onClick={openAddModal}>+ 新增消費</button>
-          <button className="soft" onClick={() => setShowBatchModal(true)}>集運分攤</button>
-          <button className="soft" onClick={pullFromCloud}>同步下載</button>
-          <button className="soft" onClick={() => pushToCloud()}>同步上傳</button>
-          <button
-            className="soft"
-            onClick={() => {
-              setDraftUrl(syncUrl);
-              setShowSyncModal(true);
-            }}
-          >
-            同步網址
-          </button>
         </div>
       </header>
 
@@ -331,6 +340,13 @@ export default function App() {
             {page}
           </button>
         ))}
+        <button
+          type="button"
+          className="tab tab-action"
+          onClick={() => setShowBatchModal(true)}
+        >
+          集運分攤
+        </button>
       </nav>
 
       <main className="container">
@@ -607,31 +623,6 @@ export default function App() {
             <div className="modal-actions">
               <button className="soft" onClick={() => setShowBatchModal(false)}>關閉</button>
               <button className="primary" onClick={handleApplyBatch}>寫入並同步</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showSyncModal && (
-        <div className="modal-backdrop">
-          <div className="modal">
-            <h3>Google Apps Script 同步網址</h3>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              Web App `/exec` 網址
-              <input value={draftUrl} onChange={(e) => setDraftUrl(e.target.value)} />
-            </label>
-            <div className="modal-actions">
-              <button className="soft" onClick={() => setShowSyncModal(false)}>取消</button>
-              <button
-                className="primary"
-                onClick={() => {
-                  setSyncUrl(draftUrl.trim());
-                  setShowSyncModal(false);
-                  setStatus('已更新同步網址');
-                }}
-              >
-                儲存
-              </button>
             </div>
           </div>
         </div>
