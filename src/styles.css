@@ -17,7 +17,9 @@
   --shadow: 0 10px 28px rgba(44, 42, 41, 0.05);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -39,6 +41,7 @@ body {
   justify-content: space-between;
   padding: 16px 24px;
   background: rgba(255, 253, 249, 0.92);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
@@ -116,6 +119,13 @@ button.soft {
   background: var(--accent-soft);
   color: #36566b;
   border-color: #c5d7e3;
+}
+
+.tab.tab-action {
+  background: var(--surface);
+  border: 1px dashed var(--accent);
+  color: #36566b;
+  margin-left: 4px;
 }
 
 .container {
@@ -312,6 +322,7 @@ th {
   gap: 10px;
   margin-top: 18px;
 }
+
 .tx-table-wrap {
   display: none;
 }
@@ -327,6 +338,7 @@ th {
   border: 1px solid #e7e2da;
   border-radius: 14px;
   padding: 12px 14px;
+  cursor: pointer;
 }
 
 .tx-card-top {
@@ -338,7 +350,7 @@ th {
 
 .tx-date {
   font-size: 0.85rem;
-  color: var(--muted, #7a746e);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -350,10 +362,21 @@ th {
 
 .tx-title {
   margin-top: 6px;
-  font-size: 0.95rem;
+  font-size: 0.96rem;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.45;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
   word-break: break-word;
+}
+
+.tx-card.is-open .tx-title {
+  display: block;
+  overflow: visible;
 }
 
 .tx-meta {
@@ -363,14 +386,47 @@ th {
   align-items: center;
   gap: 6px;
   font-size: 0.78rem;
-  color: var(--muted, #7a746e);
+  color: var(--muted);
 }
 
 .tx-badge {
   background: #f3f0ea;
   border-radius: 999px;
   padding: 2px 9px;
-  color: var(--ink, #2b2927);
+  color: var(--text);
+}
+
+.tx-expand-hint {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.tx-card-detail {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tx-detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.tx-detail-row strong {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
 }
 
 .tx-card-bottom {
@@ -383,9 +439,14 @@ th {
   gap: 8px;
 }
 
+.tx-card-detail .tx-card-bottom {
+  margin-top: 4px;
+  padding-top: 8px;
+}
+
 .tx-sub {
   font-size: 0.78rem;
-  color: var(--muted, #7a746e);
+  color: var(--muted);
   word-break: break-all;
 }
 
