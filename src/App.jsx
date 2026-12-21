@@ -1,0 +1,566 @@
+import React, { useEffect, useMemo, useState } from 'react';
+
+const DEFAULT_SYNC_URL =
+  'https://script.google.com/macros/s/AKfycbwIgy9cqaskybYOKzxpAY6fvaHpL05wPXwSPrV79ZDGVsIrD2eEeRxfxqhsByXHX4Q/exec';
+
+const PAGES = [
+  '首頁', '全消費', '現金', '國泰', '中信', '富邦', '永豐',
+  '拚多多', '蝦皮', '淘寶', '1688'
+];
+const CHANNELS = PAGES.filter((p) => p !== '首頁' && p !== '全消費');
+const CATEGORIES = [
+  '分期 / 貸款', '家庭支出', '個人', '寵物', '飲食',
+  '卡比', '灼墨', '轎車', '送回禮 / 紅包', '回饋 / 點數'
+];
+
+const STORAGE_RECORDS = 'ledger_react_records_v1';
+const STORAGE_URL = 'ledger_react_sync_url_v1';
+
+const EMPTY_FORM = {
+  date: '2026-12-01',
+  month: '2026-12',
+  channel: '拚多多',
+  level: '單筆',
+  category: '個人',
+  subcategory: '',
+  item: '',
+  tracking: '',
+  weight: 0,
+  amount: 0,
+  fee: 0,
+  shipping: 0
+};
+
+function landedCost(row) {
+  if (row.level === '母項' || row.category === '集運中轉') return 0;
+  return Number(row.amount || 0) + Number(row.fee || 0) + Number(row.shipping || 0);
+}
+
+function calcLargestRemainder(totalFee, totalWeight, rowsText) {
+  const safeWeight = Number(totalWeight) > 0 ? Number(totalWeight) : 1;
+  const lines = rowsText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const items = lines.map((line, idx) => {
+    const [tracking = '', weightStr = '0'] = line.split(',').map((s) => s.trim());
+    const weight = Number(weightStr || 0);
+    const exact = Number(totalFee || 0) * (weight / safeWeight);
+    const base = Math.floor(exact);
+    return {
+      idx,
+      tracking,
+      weight,
+      base,
+      rem: exact - base + (idx + 1) * 1e-7,
+      fee: base
+    };
+  });
+
+  const diff = Number(totalFee || 0) - items.reduce((sum, x) => sum + x.base, 0);
+  [...items]
+    .sort((a, b) => b.rem - a.rem)
+    .slice(0, Math.max(0, diff))
+    .forEach((item) => {
+      item.fee += 1;
+    });
+
+  return items;
+}
+
+export default function App() {
+  const [records, setRecords] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_RECORDS);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [syncUrl, setSyncUrl] = useState(() => localStorage.getItem(STORAGE_URL) || DEFAULT_SYNC_URL);
+  const [status, setStatus] = useState('本機快取就緒');
+  const [activePage, setActivePage] = useState('首頁');
+  const [selectedMonth, setSelectedMonth] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('');
+
+  const [showTxModal, setShowTxModal] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchFee, setBatchFee] = useState(657);
+  const [batchWeight, setBatchWeight] = useState(12);
+  const [batchText, setBatchText] = useState('YT0725082837845,0.34');
+
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [draftUrl, setDraftUrl] = useState(syncUrl);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_RECORDS, JSON.stringify(records));
+  }, [records]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_URL, syncUrl);
+  }, [syncUrl]);
+
+  const months = useMemo(
+    () => [...new Set(records.map((r) => r.month).filter(Boolean))].sort().reverse(),
+    [records]
+  );
+
+  const activeMonth = useMemo(() => {
+    if (selectedMonth && months.includes(selectedMonth)) return selectedMonth;
+    return months[0] || new Date().toISOString().slice(0, 7);
+  }, [selectedMonth, months]);
+
+  const pageRows = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          r.month === activeMonth &&
+          (activePage === '首頁' || activePage === '全消費' || r.channel === activePage)
+      ),
+    [records, activeMonth, activePage]
+  );
+
+  const categoryTotals = useMemo(() => {
+    const map = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+    pageRows.forEach((r) => {
+      map[r.category] = (map[r.category] || 0) + landedCost(r);
+    });
+    return map;
+  }, [pageRows]);
+
+  const visibleRows = useMemo(
+    () =>
+      selectedCategory ? pageRows.filter((r) => r.category === selectedCategory) : pageRows,
+    [pageRows, selectedCategory]
+  );
+
+  const totalExpense = pageRows.reduce((s, r) => s + landedCost(r), 0);
+  const totalCard = pageRows
+    .filter((r) => r.level !== '細項')
+    .reduce((s, r) => s + Number(r.amount || 0), 0);
+  const totalShipping = pageRows
+    .filter((r) => r.level !== '母項')
+    .reduce((s, r) => s + Number(r.shipping || 0), 0);
+
+  const batchPreview = useMemo(
+    () => calcLargestRemainder(batchFee, batchWeight, batchText),
+    [batchFee, batchWeight, batchText]
+  );
+
+  async function pushToCloud(nextRecords = records) {
+    if (!syncUrl) return;
+    setStatus('同步上傳中...');
+    try {
+      await fetch(syncUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ records: nextRecords })
+      });
+      setStatus(`已同步至試算表（${new Date().toLocaleTimeString()}）`);
+    } catch (err) {
+      setStatus(`上傳失敗：${err.message}`);
+    }
+  }
+
+  async function pullFromCloud() {
+    if (!syncUrl) return;
+    setStatus('從試算表下載中...');
+    try {
+      const res = await fetch(syncUrl);
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || '讀取失敗');
+      setRecords(data.records || []);
+      setStatus(`已同步最新資料（${(data.records || []).length} 筆）`);
+    } catch (err) {
+      setStatus(`下載失敗：${err.message}`);
+    }
+  }
+
+  function openAddModal() {
+    setForm({
+      ...EMPTY_FORM,
+      date: `${activeMonth}-01`,
+      month: activeMonth,
+      channel: CHANNELS.includes(activePage) ? activePage : '拚多多'
+    });
+    setShowTxModal(true);
+  }
+
+  async function handleSaveTx(e) {
+    e.preventDefault();
+    const next = [
+      {
+        id: String(Date.now()),
+        ...form,
+        subcategory: form.subcategory.trim(),
+        item: form.item.trim(),
+        tracking: form.tracking.trim(),
+        weight: Number(form.weight || 0),
+        amount: Number(form.amount || 0),
+        fee: Number(form.fee || 0),
+        shipping: Number(form.shipping || 0)
+      },
+      ...records
+    ];
+    setRecords(next);
+    setShowTxModal(false);
+    await pushToCloud(next);
+  }
+
+  async function handleDelete(id) {
+    const next = records.filter((r) => r.id !== id);
+    setRecords(next);
+    await pushToCloud(next);
+  }
+
+  async function handleApplyBatch() {
+    const map = new Map(batchPreview.map((x) => [x.tracking, x]));
+    const next = records.map((r) =>
+      map.has(r.tracking)
+        ? { ...r, weight: map.get(r.tracking).weight, shipping: map.get(r.tracking).fee }
+        : r
+    );
+    setRecords(next);
+    setShowBatchModal(false);
+    await pushToCloud(next);
+  }
+
+  const maxCat = Math.max(1, ...Object.values(categoryTotals));
+  const channelTotals = Object.fromEntries(
+    CHANNELS.map((ch) => [
+      ch,
+      pageRows.filter((r) => r.channel === ch).reduce((s, r) => s + landedCost(r), 0)
+    ])
+  );
+  const maxChannel = Math.max(1, ...Object.values(channelTotals));
+
+  return (
+    <div>
+      <header className="topbar">
+        <div className="brand">
+          <h1>記帳總覽系統</h1>
+          <p>{status}</p>
+        </div>
+        <div className="controls">
+          <select
+            value={selectedMonth}
+            onChange={(e) => {
+              setSelectedMonth(e.target.value);
+              setSelectedCategory('');
+            }}
+          >
+            <option value="">最新月份（{activeMonth}）</option>
+            {months.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <button className="primary" onClick={openAddModal}>+ 新增消費</button>
+          <button className="soft" onClick={() => setShowBatchModal(true)}>集運分攤</button>
+          <button className="soft" onClick={pullFromCloud}>同步下載</button>
+          <button className="soft" onClick={() => pushToCloud()}>同步上傳</button>
+          <button
+            className="soft"
+            onClick={() => {
+              setDraftUrl(syncUrl);
+              setShowSyncModal(true);
+            }}
+          >
+            同步網址
+          </button>
+        </div>
+      </header>
+
+      <nav className="tabs">
+        {PAGES.map((page) => (
+          <button
+            key={page}
+            className={`tab ${activePage === page ? 'active' : ''}`}
+            onClick={() => {
+              setActivePage(page);
+              setSelectedCategory('');
+            }}
+          >
+            {page}
+          </button>
+        ))}
+      </nav>
+
+      <main className="container">
+        <section className="kpi-grid">
+          <div className="card">
+            <div className="kpi-label">{activePage}・當月支出（落地成本）</div>
+            <div className="kpi-value">${totalExpense.toLocaleString()}</div>
+            <div className="kpi-note">{activeMonth}・排除母項</div>
+          </div>
+          <div className="card">
+            <div className="kpi-label">帳單金額合計（對卡費）</div>
+            <div className="kpi-value">${totalCard.toLocaleString()}</div>
+            <div className="kpi-note">排除細項</div>
+          </div>
+          <div className="card">
+            <div className="kpi-label">分攤運費合計</div>
+            <div className="kpi-value">${totalShipping.toLocaleString()}</div>
+            <div className="kpi-note">筆數：{pageRows.length}</div>
+          </div>
+        </section>
+
+        <section className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>{activePage}・消費類別（{activeMonth}）</h3>
+            {selectedCategory && (
+              <button className="soft" onClick={() => setSelectedCategory('')}>
+                清除篩選：{selectedCategory}
+              </button>
+            )}
+          </div>
+          <div className="cat-grid">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                className={`cat-tile ${selectedCategory === cat ? 'active' : ''}`}
+                onClick={() => setSelectedCategory((prev) => (prev === cat ? '' : cat))}
+              >
+                <div className="cat-name">{cat}</div>
+                <div className="cat-amt">${(categoryTotals[cat] || 0).toLocaleString()}</div>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {activePage === '首頁' ? (
+          <section className="charts">
+            <div className="card">
+              <h3>各通路當月支出</h3>
+              {CHANNELS.map((ch) => (
+                <div className="bar-item" key={ch}>
+                  <div className="bar-head">
+                    <span>{ch}</span>
+                    <strong>${(channelTotals[ch] || 0).toLocaleString()}</strong>
+                  </div>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill"
+                      style={{ width: `${((channelTotals[ch] || 0) / maxChannel) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="card">
+              <h3>消費類別分布</h3>
+              {CATEGORIES.map((cat) => (
+                <div className="bar-item" key={cat}>
+                  <div className="bar-head">
+                    <span>{cat}</span>
+                    <strong>${(categoryTotals[cat] || 0).toLocaleString()}</strong>
+                  </div>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill"
+                      style={{
+                        width: `${((categoryTotals[cat] || 0) / maxCat) * 100}%`,
+                        background: 'var(--sage)'
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section className="card table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th>通路</th>
+                  <th>層級</th>
+                  <th>大類</th>
+                  <th>細節小類</th>
+                  <th>商品</th>
+                  <th>物流編號</th>
+                  <th className="num">帳單金額</th>
+                  <th className="num">運費</th>
+                  <th className="num">落地成本</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.length ? (
+                  visibleRows.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.date}</td>
+                      <td>{r.channel}</td>
+                      <td><span className={`badge ${r.level}`}>{r.level}</span></td>
+                      <td>{r.category}</td>
+                      <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
+                      <td>{r.item}</td>
+                      <td>{r.tracking || '—'}</td>
+                      <td className="num">{Number(r.amount || 0).toLocaleString()}</td>
+                      <td className="num">{Number(r.shipping || 0).toLocaleString()}</td>
+                      <td className="num"><strong>{landedCost(r).toLocaleString()}</strong></td>
+                      <td><button className="soft" onClick={() => handleDelete(r.id)}>刪除</button></td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={11} style={{ color: 'var(--muted)' }}>
+                      此分頁該月份沒有紀錄
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+        )}
+      </main>
+
+      {showTxModal && (
+        <div className="modal-backdrop">
+          <form className="modal" onSubmit={handleSaveTx}>
+            <h3>新增消費</h3>
+            <div className="form-grid">
+              <label>
+                交易日
+                <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+              </label>
+              <label>
+                歸屬月
+                <input type="month" value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })} required />
+              </label>
+              <label>
+                通路／分頁
+                <select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
+                  {CHANNELS.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+              <label>
+                層級
+                <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
+                  <option value="單筆">單筆</option>
+                  <option value="母項">母項</option>
+                  <option value="細項">細項</option>
+                </select>
+              </label>
+              <label>
+                消費類別（大類）
+                <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+              <label>
+                細節小類（獨立欄位）
+                <input
+                  type="text"
+                  placeholder="例如：貓砂、早餐、分期第2期"
+                  value={form.subcategory}
+                  onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                />
+              </label>
+              <label>
+                商品名稱
+                <input
+                  type="text"
+                  placeholder="例如：拚多多-長褲"
+                  value={form.item}
+                  onChange={(e) => setForm({ ...form, item: e.target.value })}
+                  required
+                />
+              </label>
+              <label>
+                物流編號
+                <input value={form.tracking} onChange={(e) => setForm({ ...form, tracking: e.target.value })} />
+              </label>
+              <label>
+                重量 (kg)
+                <input type="number" step="0.01" value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} />
+              </label>
+              <label>
+                帳單金額（對卡費）
+                <input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+              </label>
+              <label>
+                手續費
+                <input type="number" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} />
+              </label>
+              <label>
+                運費分攤
+                <input type="number" value={form.shipping} onChange={(e) => setForm({ ...form, shipping: e.target.value })} />
+              </label>
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="soft" onClick={() => setShowTxModal(false)}>取消</button>
+              <button type="submit" className="primary">儲存並同步</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showBatchModal && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h3>集運批次整數分攤（最大餘數法）</h3>
+            <div className="form-grid" style={{ marginBottom: 12 }}>
+              <label>
+                總運費
+                <input type="number" value={batchFee} onChange={(e) => setBatchFee(e.target.value)} />
+              </label>
+              <label>
+                計費總重 (kg)
+                <input type="number" step="0.01" value={batchWeight} onChange={(e) => setBatchWeight(e.target.value)} />
+              </label>
+            </div>
+            <textarea
+              rows={6}
+              style={{ width: '100%' }}
+              value={batchText}
+              onChange={(e) => setBatchText(e.target.value)}
+            />
+            <div style={{ marginTop: 12 }}>
+              {batchPreview.map((item) => (
+                <div key={`${item.tracking}-${item.idx}`}>
+                  {item.tracking}（{item.weight}kg）→ <strong>{item.fee}</strong> 元
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button className="soft" onClick={() => setShowBatchModal(false)}>關閉</button>
+              <button className="primary" onClick={handleApplyBatch}>寫入並同步</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSyncModal && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h3>Google Apps Script 同步網址</h3>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              Web App `/exec` 網址
+              <input value={draftUrl} onChange={(e) => setDraftUrl(e.target.value)} />
+            </label>
+            <div className="modal-actions">
+              <button className="soft" onClick={() => setShowSyncModal(false)}>取消</button>
+              <button
+                className="primary"
+                onClick={() => {
+                  setSyncUrl(draftUrl.trim());
+                  setShowSyncModal(false);
+                  setStatus('已更新同步網址');
+                }}
+              >
+                儲存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
