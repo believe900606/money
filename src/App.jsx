@@ -207,10 +207,18 @@ export default function App() {
     return map;
   }, [pageRows]);
 
-  const visibleRows = useMemo(() => {
+const visibleRows = useMemo(() => {
     const base = selectedCategory
       ? pageRows.filter((r) => r.category === selectedCategory)
       : pageRows;
+
+    const toSortDate = (raw) =>
+      String(raw || '')
+        .trim()
+        .replaceAll('-', '/')
+        .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2})/, (_, y, m, d) =>
+          `${y}/${m.padStart(2, '0')}/${d.padStart(2, '0')}`
+        );
 
     return [...base].sort((a, b) => {
       if (activePage === '全消費') {
@@ -219,9 +227,9 @@ export default function App() {
         if (aIsLoan !== bIsLoan) return aIsLoan - bIsLoan;
       }
 
-      const dateDiff = String(b.date || '').localeCompare(String(a.date || ''));
+      const dateDiff = toSortDate(a.date).localeCompare(toSortDate(b.date));
       if (dateDiff !== 0) return dateDiff;
-      return String(b.id || '').localeCompare(String(a.id || ''));
+      return String(a.id || '').localeCompare(String(b.id || ''));
     });
   }, [pageRows, selectedCategory, activePage]);
 
