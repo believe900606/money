@@ -271,52 +271,50 @@ const visibleRows = useMemo(() => {
     () => calcLargestRemainder(batchFee, batchWeight, batchText),
     [batchFee, batchWeight, batchText]
   );
+const recordsRef = useRef(records);
+useEffect(() => {
+  recordsRef.current = records;
+}, [records]);
 
-  const pullFromCloud = useCallback(async (silent = false) => {
-    if (!syncUrl || isSyncingRef.current) return;
-    isSyncingRef.current = true;
-    if (!silent) setStatus('自動同步中...');
-    try {
-      const sep = syncUrl.includes('?') ? '&' : '?';
-      const res = await fetch(`${syncUrl}${sep}_t=${Date.now()}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || '讀取失敗');
+const pullFromCloud = useCallback(async (silent = false) => {
+  if (!syncUrl || isSyncingRef.current) return;
+  isSyncingRef.current = true;
+  if (!silent) setStatus('自動同步中...');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const sep = syncUrl.includes('?') ? '&' : '?';
+    const res = await fetch(`${syncUrl}${sep}_t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '讀取失敗');
 
-      const nextRecords = (data.records || []).map((remoteRow) => {
-        const normalized = normalizeRecord(remoteRow);
-        if (!normalized.note) {
-          const cached = records.find((c) => c.id === normalized.id);
-          if (cached?.note) return { ...normalized, note: cached.note };
-        }
-        return normalized;
-      });
+    const prevRecords = recordsRef.current;
+    const nextRecords = (data.records || []).map((remoteRow) => {
+      const normalized = normalizeRecord(remoteRow);
+      if (!normalized.note) {
+        const cached = prevRecords.find((c) => c.id === normalized.id);
+        if (cached?.note) return { ...normalized, note: cached.note };
+      }
+      return normalized;
+    });
 
-      setRecords(nextRecords);
-      hasPulledRef.current = true;
-      setStatus(`已同步最新資料（${nextRecords.length} 筆）`);
-    } catch (err) {
-      setStatus(`同步失敗：${err.message}`);
-    } finally {
-      isSyncingRef.current = false;
-    }
-  }, [syncUrl, records]);
-
-  const pushToCloud = useCallback(async (nextRecords) => {
-    if (!syncUrl) return;
-    if (!hasPulledRef.current && nextRecords.length === 0) return;
-    setStatus('自動儲存中...');
-    try {
-      await fetch(syncUrl, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ records: nextRecords })
-      });
-      setStatus(`已同步至試算表（${new Date().toLocaleTimeString()}）`);
-    } catch (err) {
-      setStatus(`儲存失敗：${err.message}`);
-    }
-  }, [syncUrl]);
+    setRecords(nextRecords);
+    hasPulledRef.current = true;
+    setStatus(`已同步最新資料（${nextRecords.length} 筆）`);
+  } catch (err) {
+    setStatus(
+      err?.name === 'AbortError'
+        ? '同步逾時，先使用本機資料'
+        : `同步失敗：${err.message}`
+    );
+  } finally {
+    clearTimeout(timer);
+    isSyncingRef.current = false;
+  }
+}, [syncUrl]);
 
   useEffect(() => {
     pullFromCloud(false);
