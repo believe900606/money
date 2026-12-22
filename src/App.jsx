@@ -60,7 +60,7 @@ const CATEGORIES = [
 
 const STORAGE_RECORDS = 'ledger_react_records_v1';
 const STORAGE_URL = 'ledger_react_sync_url_v1';
-
+const BATCH_CHECKED_STORAGE_KEY = 'ledger_react_batch_checked_v1';
 const EMPTY_FORM = {
   date: '2026-12-01',
   month: '2026-12',
@@ -161,7 +161,15 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [expandedIds, setExpandedIds] = useState([]);
   const [draftNotes, setDraftNotes] = useState({});
-
+const [checkedTrackingMap, setCheckedTrackingMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem(BATCH_CHECKED_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
   const [showTxModal, setShowTxModal] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
 
@@ -180,7 +188,13 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_URL, syncUrl);
   }, [syncUrl]);
-
+useEffect(() => {
+    try {
+      localStorage.setItem(BATCH_CHECKED_STORAGE_KEY, JSON.stringify(checkedTrackingMap));
+    } catch {
+      // 忽略儲存空間限制
+    }
+  }, [checkedTrackingMap]);
   const months = useMemo(
     () => [...new Set(records.map((r) => r.month).filter(Boolean))].sort().reverse(),
     [records]
@@ -362,13 +376,42 @@ const visibleRows = useMemo(() => {
     await pushToCloud(next);
   }
 
-  async function handleApplyBatch() {
-    const map = new Map(batchPreview.map((x) => [x.tracking, x]));
-    const next = records.map((r) =>
-      map.has(r.tracking)
-        ? { ...r, weight: map.get(r.tracking).weight, shipping: map.get(r.tracking).fee }
-        : r
+ async function handleApplyBatch() {
+    const existingSet = new Set(
+      (records || []).map((r) => String(r.tracking || '').trim()).filter(Boolean)
     );
+    const selectedItems = (batchPreview || []).filter((item) => {
+      const key = String(item.tracking || '').trim();
+      if (!key) return false;
+      const saved = checkedTrackingMap[key];
+      return typeof saved === 'boolean' ? saved : existingSet.has(key);
+    });
+
+    if (!selectedItems.length) return;
+
+    const map = new Map(
+      selectedItems.map((x) => [String(x.tracking || '').trim(), x])
+    );
+
+    const next = records.map((r) => {
+      const key = String(r.tracking || '').trim();
+      if (!map.has(key)) return r;
+      const hit = map.get(key);
+      return {
+        ...r,
+        weight: hit.weight,
+    shipping: hit.fee,
+      };
+    });
+
+    setCheckedTrackingMap((prev) => {
+      const updated = { ...prev };
+      for (const item of selectedItems) {
+        updated[String(item.tracking || '').trim()] = true;
+      }
+      return updated;
+    });
+
     setRecords(next);
     setShowBatchModal(false);
     await pushToCloud(next);
@@ -767,17 +810,80 @@ const visibleRows = useMemo(() => {
               value={batchText}
               onChange={(e) => setBatchText(e.target.value)}
             />
-            <div style={{ marginTop: 12 }}>
-              {batchPreview.map((item) => (
-                <div key={`${item.tracking}-${item.idx}`}>
-                  {item.tracking}（{item.weight}kg）→ <strong>{item.fee}</strong> 元
-                </div>
-              ))}
-            </div>
-            <div className="modal-actions">
-              <button className="soft" onClick={() => setShowBatchModal(false)}>關閉</button>
-              <button className="primary" onClick={handleApplyBatch}>寫入並同步</button>
-            </div>
+           <div style={{ marginTop: 12 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+          <button
+            type="button"
+            className="soft"
+            onClick={() => {
+              const existingSet = new Set(
+                records.map((r) => String(r.tracking || '').trim()).filter(Boolean)
+              );
+              setCheckedTrackingMap((prev) => {
+                const next = { ...prev };
+                for (const item of batchPreview) {
+                  const key = String(item.tracking || '').trim();
+                  if (key) next[key] = existingSet.has(key);
+                }
+                return next;
+              });
+            }}
+          >
+            只勾已建單
+          </button>
+          <button
+            type="button"
+            className="soft"
+            onClick={() => {
+              setBatchText('');
+            }}
+          >
+            清除草稿
+          </button>
+        </div>
+
+        <div style={{ maxHeight: 240, overflowY: 'auto', display: 'grid', gap: 6 }}>
+          {batchPreview.map((item) => {
+            const key = String(item.tracking || '').trim();
+            const isMatched = records.some(
+              (r) => String(r.tracking || '').trim() === key
+            );
+            const isChecked =
+              typeof checkedTrackingMap[key] === 'boolean'
+                ? checkedTrackingMap[key]
+                : isMatched;
+
+            return (
+              <label
+                key={`${item.tracking}-${item.idx}`}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setCheckedTrackingMap((prev) => ({ ...prev, [key]: checked }));
+                  }}
+                />
+                <span>{item.tracking}</span>
+                <span>({item.weight}kg)</span>
+                <strong>→ {item.fee} 元</strong>
+                <span>{isMatched ? '已建單' : '未建單'}</span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="modal-actions">
+        <button className="soft" onClick={() => setShowBatchModal(false)}>
+          關閉
+        </button>
+        <button className="primary" onClick={handleApplyBatch}>
+          寫入並同步
+        </button>
+      </div>
           </div>
         </div>
       )}
