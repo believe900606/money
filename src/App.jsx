@@ -315,7 +315,36 @@ const pullFromCloud = useCallback(async (silent = false) => {
     isSyncingRef.current = false;
   }
 }, [syncUrl]);
+const [batchMonthFilter, setBatchMonthFilter] = useState('ALL');
 
+  const pushToCloud = useCallback(async (nextRecords) => {
+    if (!syncUrl) return;
+    if (!hasPulledRef.current && nextRecords.length === 0) return;
+    setStatus('自動儲存中...');
+    try {
+      await fetch(syncUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ records: nextRecords })
+      });
+      setStatus(`已同步至試算表（${new Date().toLocaleTimeString()}）`);
+    } catch (err) {
+      setStatus(`儲存失敗：${err.message}`);
+    }
+  }, [syncUrl]);
+
+  const groupedBatchEntries = useMemo(() => {
+    const map = new Map();
+    for (const item of batchQueue) {
+      const m = item.month || activeMonth;
+      if (batchMonthFilter !== 'ALL' && m !== batchMonthFilter) continue;
+      const bId = item.batchId || `legacy-${m}`;
+      if (!map.has(bId)) map.set(bId, []);
+      map.get(bId).push(item);
+    }
+    return Array.from(map.entries());
+  }, [batchQueue, batchMonthFilter, activeMonth]);
   useEffect(() => {
     pullFromCloud(false);
   }, [pullFromCloud]);
@@ -797,7 +826,7 @@ async function handleApplyBatch() {
                 <input type="number" value={form.shipping} onChange={(e) => setForm({ ...form, shipping: e.target.value })} />
               </label>
             </div>
-            <div className="modal-actions">
+ <div className="modal-actions">
               <button type="button" className="soft" onClick={() => setShowTxModal(false)}>取消</button>
               <button type="submit" className="primary">儲存並同步</button>
             </div>
@@ -805,7 +834,7 @@ async function handleApplyBatch() {
         </div>
       )}
 
-{showBatchModal && (
+      {showBatchModal && (
         <div className="modal-backdrop">
           <div className="modal" style={{ maxWidth: 680, width: '94vw', maxHeight: '88vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -908,6 +937,7 @@ async function handleApplyBatch() {
                         checked: existingSet.has(key)
                       };
                     });
+                  if (!newRows.length) return;
                   setBatchQueue((prev) => [...newRows, ...prev]);
                   setBatchText('');
                 }}
@@ -925,7 +955,9 @@ async function handleApplyBatch() {
                   );
                 }}
               >
-                {batchMonthFilter === 'ALL' ? '清空全部批次' : `清空 ${formatMonthLabel(batchMonthFilter)} 批次`}
+                {batchMonthFilter === 'ALL'
+                  ? '清空全部批次'
+                  : `清空 ${formatMonthLabel(batchMonthFilter)} 批次`}
               </button>
             </div>
 
@@ -1066,8 +1098,8 @@ async function handleApplyBatch() {
               </button>
             </div>
           </div>
-         </div>
-)}
+        </div>
+      )}
     </div>
   );
 }
