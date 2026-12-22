@@ -65,6 +65,7 @@ const EMPTY_FORM = {
   level: '單筆',
   category: '個人',
   subcategory: '',
+  note: '',
   item: '',
   tracking: '',
   weight: 0,
@@ -126,6 +127,7 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [expandedIds, setExpandedIds] = useState([]);
+  const [draftNotes, setDraftNotes] = useState({});
 
   const [showTxModal, setShowTxModal] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -276,6 +278,7 @@ export default function App() {
         ...form,
         level: '單筆',
         subcategory: form.subcategory.trim(),
+        note: form.note.trim(),
         item: form.item.trim(),
         tracking: form.tracking.trim(),
         weight: Number(form.weight || 0),
@@ -287,6 +290,13 @@ export default function App() {
     ];
     setRecords(next);
     setShowTxModal(false);
+    await pushToCloud(next);
+  }
+
+  async function handleSaveNote(id, nextNote) {
+    const trimmed = String(nextNote ?? '').trim();
+    const next = records.map((r) => (r.id === id ? { ...r, note: trimmed } : r));
+    setRecords(next);
     await pushToCloud(next);
   }
 
@@ -478,6 +488,10 @@ export default function App() {
                             <strong>{r.subcategory || '—'}</strong>
                           </div>
                           <div className="tx-detail-row">
+                            <span>小計明細</span>
+                            <strong>{r.note || '—'}</strong>
+                          </div>
+                          <div className="tx-detail-row">
                             <span>帳單金額 / 運費</span>
                             <strong>
                               ${Number(r.amount || 0).toLocaleString()} / ${Number(r.shipping || 0).toLocaleString()}
@@ -493,6 +507,24 @@ export default function App() {
                               <strong>{r.tracking}</strong>
                             </div>
                           )}
+                          <div className="tx-detail-row" style={{ marginTop: 4 }}>
+                            <input
+                              type="text"
+                              placeholder="輸入小計明細或備註..."
+                              value={draftNotes[r.id] ?? r.note ?? ''}
+                              onChange={(e) =>
+                                setDraftNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                              style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.84rem' }}
+                            />
+                            <button
+                              type="button"
+                              className="soft"
+                              onClick={() => handleSaveNote(r.id, draftNotes[r.id] ?? r.note ?? '')}
+                            >
+                              存明細
+                            </button>
+                          </div>
                           <div className="tx-card-bottom">
                             <span className="tx-sub">歸屬月：{formatMonthLabel(r.month)}</span>
                             <button className="soft" onClick={() => handleDelete(r.id)}>刪除</button>
@@ -515,6 +547,7 @@ export default function App() {
                     <th>通路</th>
                     <th>大類</th>
                     <th>細節小類</th>
+                    <th>小計明細</th>
                     <th>商品</th>
                     <th>物流編號</th>
                     <th className="num">帳單金額</th>
@@ -531,6 +564,7 @@ export default function App() {
                         <td>{r.channel}</td>
                         <td>{r.category}</td>
                         <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
+                        <td>{r.note || '—'}</td>
                         <td>{r.item}</td>
                         <td>{r.tracking || '—'}</td>
                         <td className="num">{Number(r.amount || 0).toLocaleString()}</td>
@@ -541,7 +575,7 @@ export default function App() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={10} style={{ color: 'var(--muted)' }}>
+                      <td colSpan={11} style={{ color: 'var(--muted)' }}>
                         此分頁該月份沒有紀錄
                       </td>
                     </tr>
@@ -585,6 +619,15 @@ export default function App() {
                   placeholder="例如：貓砂、早餐、分期第2期"
                   value={form.subcategory}
                   onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                />
+              </label>
+              <label>
+                小計明細／備註
+                <input
+                  type="text"
+                  placeholder="例如：含稅、拆帳說明、品項小計"
+                  value={form.note}
+                  onChange={(e) => setForm({ ...form, note: e.target.value })}
                 />
               </label>
               <label>
