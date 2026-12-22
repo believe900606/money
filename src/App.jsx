@@ -547,10 +547,12 @@ const visibleRows = useMemo(() => {
                             <span>細節小類</span>
                             <strong>{r.subcategory || '—'}</strong>
                           </div>
-                          <div className="tx-detail-row">
-                            <span>小計明細</span>
-                            <strong>{r.note || '—'}</strong>
-                          </div>
+                       <div className="tx-detail-row" style={{ alignItems: 'flex-start', gap: 12 }}>
+  <span style={{ flexShrink: 0 }}>小計明細</span>
+  <strong style={{ whiteSpace: 'pre-line', textAlign: 'right', wordBreak: 'break-word' }}>
+    {r.note || '—'}
+  </strong>
+</div>
                           <div className="tx-detail-row">
                             <span>帳單金額 / 運費</span>
                             <strong>
@@ -567,24 +569,32 @@ const visibleRows = useMemo(() => {
                               <strong>{r.tracking}</strong>
                             </div>
                           )}
-                          <div className="tx-detail-row" style={{ marginTop: 4 }}>
-                            <input
-                              type="text"
-                              placeholder="輸入小計明細或備註..."
-                              value={draftNotes[r.id] ?? r.note ?? ''}
-                              onChange={(e) =>
-                                setDraftNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
-                              }
-                              style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.84rem' }}
-                            />
-                            <button
-                              type="button"
-                              className="soft"
-                              onClick={() => handleSaveNote(r.id, draftNotes[r.id] ?? r.note ?? '')}
-                            >
-                              存明細
-                            </button>
-                          </div>
+                      <div className="tx-detail-row" style={{ marginTop: 4, alignItems: 'flex-start', gap: 8 }}>
+  <textarea
+    rows={2}
+    placeholder={'牙套清潔錠$177\n牙線$80'}
+    value={draftNotes[r.id] ?? r.note ?? ''}
+    onChange={(e) =>
+      setDraftNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
+    }
+    style={{
+      flex: 1,
+      minWidth: 0,
+      padding: '6px 10px',
+      fontSize: '0.84rem',
+      lineHeight: 1.45,
+      resize: 'vertical'
+    }}
+  />
+  <button
+    type="button"
+    className="soft"
+    style={{ flexShrink: 0 }}
+    onClick={() => handleSaveNote(r.id, draftNotes[r.id] ?? r.note ?? '')}
+  >
+    存明細
+  </button>
+</div>
                           <div className="tx-card-bottom">
                             <span className="tx-sub">歸屬月：{formatMonthLabel(r.month)}</span>
                             <button className="soft" onClick={() => handleDelete(r.id)}>刪除</button>
