@@ -170,6 +170,15 @@ const [checkedTrackingMap, setCheckedTrackingMap] = useState(() => {
       return {};
     }
   });
+  const [batchQueue, setBatchQueue] = useState(() => {
+    try {
+      const raw = localStorage.getItem('ledger_react_batch_queue_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [showTxModal, setShowTxModal] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
 
@@ -195,6 +204,13 @@ useEffect(() => {
       // 忽略儲存空間限制
     }
   }, [checkedTrackingMap]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('ledger_react_batch_queue_v1', JSON.stringify(batchQueue));
+    } catch {
+      // 忽略儲存空間限制
+    }
+  }, [batchQueue]);
   const months = useMemo(
     () => [...new Set(records.map((r) => r.month).filter(Boolean))].sort().reverse(),
     [records]
@@ -376,13 +392,14 @@ const visibleRows = useMemo(() => {
     await pushToCloud(next);
   }
 
- async function handleApplyBatch() {
+async function handleApplyBatch() {
     const existingSet = new Set(
       (records || []).map((r) => String(r.tracking || '').trim()).filter(Boolean)
     );
-    const selectedItems = (batchPreview || []).filter((item) => {
+    const selectedItems = (batchQueue || []).filter((item) => {
       const key = String(item.tracking || '').trim();
       if (!key) return false;
+      if (typeof item.checked === 'boolean') return item.checked;
       const saved = checkedTrackingMap[key];
       return typeof saved === 'boolean' ? saved : existingSet.has(key);
     });
@@ -400,7 +417,7 @@ const visibleRows = useMemo(() => {
       return {
         ...r,
         weight: hit.weight,
-    shipping: hit.fee,
+        shipping: hit.fee,
       };
     });
 
@@ -840,18 +857,46 @@ const visibleRows = useMemo(() => {
           >
             清除草稿
           </button>
+          <button
+            type="button"
+            className="soft"
+            onClick={() => {
+              if (!batchPreview.length) return;
+              setBatchQueue((prev) => {
+                const map = new Map(
+                  prev.map((item) => [String(item.tracking || '').trim(), item])
+                );
+                for (const item of batchPreview) {
+                  const key = String(item.tracking || '').trim();
+                  if (!key) continue;
+                  const existing = map.get(key);
+                  map.set(key, {
+                    ...existing,
+                    ...item,
+                    tracking: key,
+                    checked:
+                      typeof existing?.checked === 'boolean'
+                        ? existing.checked
+                        : Boolean(checkedTrackingMap[key]),
+                  });
+                }
+                return Array.from(map.values());
+              });
+              setBatchText('');
+            }}
+          >
+            加入清單
+          </button>
         </div>
 
         <div style={{ maxHeight: 240, overflowY: 'auto', display: 'grid', gap: 6 }}>
-          {batchPreview.map((item) => {
+          {batchQueue.map((item) => {
             const key = String(item.tracking || '').trim();
             const isMatched = records.some(
               (r) => String(r.tracking || '').trim() === key
             );
             const isChecked =
-              typeof checkedTrackingMap[key] === 'boolean'
-                ? checkedTrackingMap[key]
-                : isMatched;
+              typeof item.checked === 'boolean' ? item.checked : (typeof checkedTrackingMap[key] === 'boolean' ? checkedTrackingMap[key] : isMatched)
 
             return (
               <label
@@ -861,10 +906,17 @@ const visibleRows = useMemo(() => {
                 <input
                   type="checkbox"
                   checked={isChecked}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setCheckedTrackingMap((prev) => ({ ...prev, [key]: checked }));
-                  }}
+                onChange={(e) => {
+  const checked = e.target.checked;
+  setCheckedTrackingMap((prev) => ({ ...prev, [key]: checked }));
+  setBatchQueue((prev) =>
+    prev.map((row) =>
+      String(row.tracking || '').trim() === key
+        ? { ...row, checked }
+        : row
+    )
+  );
+}}
                 />
                 <span>{item.tracking}</span>
                 <span>({item.weight}kg)</span>
