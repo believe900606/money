@@ -49,7 +49,10 @@ const PAGES = [
   '首頁', '全消費', '現金', '國泰', '中信', '富邦', '永豐',
   '拚多多', '蝦皮', '淘寶', '1688'
 ];
-const CHANNELS = PAGES.filter((p) => p !== '首頁' && p !== '全消費');
+const CHANNELS = ['拚多多', '蝦皮', '1688', '淘寶'];
+const PAYMENT_METHODS = ['國泰', '中信', '富邦', '永豐', '現金'];
+const ALL_SCOPES = [...CHANNELS, ...PAYMENT_METHODS];
+
 const CATEGORIES = [
   '分期 / 貸款', '家庭支出', '個人', '寵物', '飲食',
   '卡比', '灼墨', '轎車', '送回禮 / 紅包', '回饋 / 點數'
@@ -61,7 +64,8 @@ const STORAGE_URL = 'ledger_react_sync_url_v1';
 const EMPTY_FORM = {
   date: '2026-12-01',
   month: '2026-12',
-  channel: '拚多多',
+  channel: '蝦皮',
+  payment: '國泰',
   level: '單筆',
   category: '個人',
   subcategory: '',
@@ -73,6 +77,35 @@ const EMPTY_FORM = {
   fee: 0,
   shipping: 0
 };
+
+function normalizeRecord(row) {
+  const rawChannel = String(row.channel || '').trim();
+  const rawPayment = String(row.payment || '').trim();
+
+  let channel = rawChannel;
+  let payment = rawPayment;
+
+  if (PAYMENT_METHODS.includes(rawChannel) && !payment) {
+    payment = rawChannel;
+    channel = '一般消費';
+  }
+  if (!payment && PAYMENT_METHODS.includes(rawPayment)) {
+    payment = rawPayment;
+  }
+
+  return {
+    ...row,
+    id: String(row.id ?? ''),
+    channel,
+    payment,
+    note: String(row.note ?? row.memo ?? '').trim()
+  };
+}
+
+function matchesPage(row, activePage) {
+  if (activePage === '首頁' || activePage === '全消費') return true;
+  return row.channel === activePage || row.payment === activePage;
+}
 
 function landedCost(row) {
   if (row.category === '集運中轉') return 0;
@@ -116,7 +149,7 @@ export default function App() {
   const [records, setRecords] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_RECORDS);
-      return saved ? JSON.parse(saved) : [];
+      return saved ? JSON.parse(saved).map(normalizeRecord) : [];
     } catch {
       return [];
     }
@@ -161,9 +194,7 @@ export default function App() {
   const pageRows = useMemo(
     () =>
       records.filter(
-        (r) =>
-          r.month === activeMonth &&
-          (activePage === '首頁' || activePage === '全消費' || r.channel === activePage)
+        (r) => r.month === activeMonth && matchesPage(r, activePage)
       ),
     [records, activeMonth, activePage]
   );
@@ -212,7 +243,16 @@ export default function App() {
       const res = await fetch(`${syncUrl}${sep}_t=${Date.now()}`, { cache: 'no-store' });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || '讀取失敗');
-      const nextRecords = data.records || [];
+
+      const nextRecords = (data.records || []).map((remoteRow) => {
+        const normalized = normalizeRecord(remoteRow);
+        if (!normalized.note) {
+          const cached = records.find((c) => c.id === normalized.id);
+          if (cached?.note) return { ...normalized, note: cached.note };
+        }
+        return normalized;
+      });
+
       setRecords(nextRecords);
       hasPulledRef.current = true;
       setStatus(`已同步最新資料（${nextRecords.length} 筆）`);
@@ -221,7 +261,7 @@ export default function App() {
     } finally {
       isSyncingRef.current = false;
     }
-  }, [syncUrl]);
+  }, [syncUrl, records]);
 
   const pushToCloud = useCallback(async (nextRecords) => {
     if (!syncUrl) return;
@@ -261,34 +301,40 @@ export default function App() {
   }
 
   function openAddModal() {
+    const defaultChannel = CHANNELS.includes(activePage) ? activePage : '蝦皮';
+    const defaultPayment = PAYMENT_METHODS.includes(activePage) ? activePage : '國泰';
     setForm({
       ...EMPTY_FORM,
       date: `${activeMonth}-01`,
       month: activeMonth,
-      channel: CHANNELS.includes(activePage) ? activePage : '拚多多'
+      channel: defaultChannel,
+      payment: defaultPayment
     });
     setShowTxModal(true);
   }
 
   async function handleSaveTx(e) {
     e.preventDefault();
-    const next = [
-      {
-        id: String(Date.now()),
-        ...form,
-        level: '單筆',
-        subcategory: form.subcategory.trim(),
-        note: form.note.trim(),
-        item: form.item.trim(),
-        tracking: form.tracking.trim(),
-        weight: Number(form.weight || 0),
-        amount: Number(form.amount || 0),
-        fee: Number(form.fee || 0),
-        shipping: Number(form.shipping || 0)
-      },
-      ...records
-    ];
+    const id = String(Date.now());
+    const trimmedNote = form.note.trim();
+    const newRow = normalizeRecord({
+      id,
+      ...form,
+      level: '單筆',
+      subcategory: form.subcategory.trim(),
+      note: trimmedNote,
+      item: form.item.trim(),
+      tracking: form.tracking.trim(),
+      weight: Number(form.weight || 0),
+      amount: Number(form.amount || 0),
+      fee: Number(form.fee || 0),
+      shipping: Number(form.shipping || 0)
+    });
+
+    const next = [newRow, ...records];
     setRecords(next);
+    setDraftNotes((prev) => ({ ...prev, [id]: trimmedNote }));
+    setExpandedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setShowTxModal(false);
     await pushToCloud(next);
   }
@@ -297,6 +343,7 @@ export default function App() {
     const trimmed = String(nextNote ?? '').trim();
     const next = records.map((r) => (r.id === id ? { ...r, note: trimmed } : r));
     setRecords(next);
+    setDraftNotes((prev) => ({ ...prev, [id]: trimmed }));
     await pushToCloud(next);
   }
 
@@ -320,13 +367,13 @@ export default function App() {
   }
 
   const maxCat = Math.max(1, ...Object.values(categoryTotals));
-  const channelTotals = Object.fromEntries(
-    CHANNELS.map((ch) => [
-      ch,
-      pageRows.filter((r) => r.channel === ch).reduce((s, r) => s + landedCost(r), 0)
+  const scopeTotals = Object.fromEntries(
+    ALL_SCOPES.map((sc) => [
+      sc,
+      pageRows.filter((r) => r.channel === sc || r.payment === sc).reduce((s, r) => s + landedCost(r), 0)
     ])
   );
-  const maxChannel = Math.max(1, ...Object.values(channelTotals));
+  const maxScope = Math.max(1, ...Object.values(scopeTotals));
 
   return (
     <div>
@@ -421,17 +468,17 @@ export default function App() {
         {activePage === '首頁' ? (
           <section className="charts">
             <div className="card">
-              <h3>各通路當月支出</h3>
-              {CHANNELS.map((ch) => (
-                <div className="bar-item" key={ch}>
+              <h3>各通路／支出方式當月支出</h3>
+              {ALL_SCOPES.map((sc) => (
+                <div className="bar-item" key={sc}>
                   <div className="bar-head">
-                    <span>{ch}</span>
-                    <strong>${(channelTotals[ch] || 0).toLocaleString()}</strong>
+                    <span>{sc}</span>
+                    <strong>${(scopeTotals[sc] || 0).toLocaleString()}</strong>
                   </div>
                   <div className="bar-track">
                     <div
                       className="bar-fill"
-                      style={{ width: `${((channelTotals[ch] || 0) / maxChannel) * 100}%` }}
+                      style={{ width: `${((scopeTotals[sc] || 0) / maxScope) * 100}%` }}
                     />
                   </div>
                 </div>
@@ -476,13 +523,18 @@ export default function App() {
                       </div>
                       <div className="tx-title">{r.item}</div>
                       <div className="tx-meta">
-                        <span className="tx-badge">{r.channel}</span>
+                        <span className="tx-badge">{r.channel || '—'}</span>
+                        {r.payment && <span className="tx-badge">{r.payment}</span>}
                         <span className="tx-badge">{r.category || '未分類'}</span>
                         <span className="tx-expand-hint">{isOpen ? '收合 ▲' : '明細 ▼'}</span>
                       </div>
 
                       {isOpen && (
                         <div className="tx-card-detail" onClick={(e) => e.stopPropagation()}>
+                          <div className="tx-detail-row">
+                            <span>通路 / 支出方式</span>
+                            <strong>{r.channel || '—'} / {r.payment || '—'}</strong>
+                          </div>
                           <div className="tx-detail-row">
                             <span>細節小類</span>
                             <strong>{r.subcategory || '—'}</strong>
@@ -545,6 +597,7 @@ export default function App() {
                   <tr>
                     <th>日期</th>
                     <th>通路</th>
+                    <th>支出方式</th>
                     <th>大類</th>
                     <th>細節小類</th>
                     <th>小計明細</th>
@@ -561,7 +614,8 @@ export default function App() {
                     visibleRows.map((r) => (
                       <tr key={r.id}>
                         <td>{formatDateLabel(r.date)}</td>
-                        <td>{r.channel}</td>
+                        <td>{r.channel || '—'}</td>
+                        <td>{r.payment || '—'}</td>
                         <td>{r.category}</td>
                         <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
                         <td>{r.note || '—'}</td>
@@ -575,7 +629,7 @@ export default function App() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={11} style={{ color: 'var(--muted)' }}>
+                      <td colSpan={12} style={{ color: 'var(--muted)' }}>
                         此分頁該月份沒有紀錄
                       </td>
                     </tr>
@@ -601,9 +655,15 @@ export default function App() {
                 <input type="month" value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })} required />
               </label>
               <label>
-                通路／分頁
+                通路
                 <select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
                   {CHANNELS.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+              <label>
+                支出方式
+                <select value={form.payment} onChange={(e) => setForm({ ...form, payment: e.target.value })}>
+                  {PAYMENT_METHODS.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </label>
               <label>
@@ -625,7 +685,7 @@ export default function App() {
                 小計明細／備註
                 <input
                   type="text"
-                  placeholder="例如：含稅、拆帳說明、品項小計"
+                  placeholder="例如：牙套清潔錠$177+牙線$80=$257"
                   value={form.note}
                   onChange={(e) => setForm({ ...form, note: e.target.value })}
                 />
@@ -634,7 +694,7 @@ export default function App() {
                 商品名稱
                 <input
                   type="text"
-                  placeholder="例如：拚多多-長褲"
+                  placeholder="例如：蝦皮-牙套類"
                   value={form.item}
                   onChange={(e) => setForm({ ...form, item: e.target.value })}
                   required
