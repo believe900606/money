@@ -805,11 +805,28 @@ async function handleApplyBatch() {
         </div>
       )}
 
-      {showBatchModal && (
+{showBatchModal && (
         <div className="modal-backdrop">
-          <div className="modal">
-            <h3>集運批次整數分攤（最大餘數法）</h3>
-            <div className="form-grid" style={{ marginBottom: 12 }}>
+          <div className="modal" style={{ maxWidth: 680, width: '94vw', maxHeight: '88vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0 }}>集運批次整數分攤（最大餘數法）</h3>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.9rem' }}>
+                批次月份
+                <select
+                  value={batchMonthFilter}
+                  onChange={(e) => setBatchMonthFilter(e.target.value)}
+                >
+                  <option value="ALL">全部月份</option>
+                  {months.map((m) => (
+                    <option key={m} value={m}>
+                      {formatMonthLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="form-grid" style={{ marginTop: 12, marginBottom: 12 }}>
               <label>
                 總運費
                 <input type="number" value={batchFee} onChange={(e) => setBatchFee(e.target.value)} />
@@ -819,124 +836,238 @@ async function handleApplyBatch() {
                 <input type="number" step="0.01" value={batchWeight} onChange={(e) => setBatchWeight(e.target.value)} />
               </label>
             </div>
+
             <textarea
-              rows={6}
+              rows={5}
               style={{ width: '100%' }}
+              placeholder={'YT0725082837845,0.34'}
               value={batchText}
               onChange={(e) => setBatchText(e.target.value)}
             />
-           <div style={{ marginTop: 12 }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-          <button
-            type="button"
-            className="soft"
-            onClick={() => {
-              const existingSet = new Set(
-                records.map((r) => String(r.tracking || '').trim()).filter(Boolean)
-              );
-              setCheckedTrackingMap((prev) => {
-                const next = { ...prev };
-                for (const item of batchPreview) {
-                  const key = String(item.tracking || '').trim();
-                  if (key) next[key] = existingSet.has(key);
-                }
-                return next;
-              });
-            }}
-          >
-            只勾已建單
-          </button>
-          <button
-            type="button"
-            className="soft"
-            onClick={() => {
-              setBatchText('');
-            }}
-          >
-            清除草稿
-          </button>
-          <button
-            type="button"
-            className="soft"
-            onClick={() => {
-              if (!batchPreview.length) return;
-              setBatchQueue((prev) => {
-                const map = new Map(
-                  prev.map((item) => [String(item.tracking || '').trim(), item])
-                );
-                for (const item of batchPreview) {
-                  const key = String(item.tracking || '').trim();
-                  if (!key) continue;
-                  const existing = map.get(key);
-                  map.set(key, {
-                    ...existing,
-                    ...item,
-                    tracking: key,
-                    checked:
-                      typeof existing?.checked === 'boolean'
-                        ? existing.checked
-                        : Boolean(checkedTrackingMap[key]),
-                  });
-                }
-                return Array.from(map.values());
-              });
-              setBatchText('');
-            }}
-          >
-            加入清單
-          </button>
-        </div>
 
-        <div style={{ maxHeight: 240, overflowY: 'auto', display: 'grid', gap: 6 }}>
-          {batchQueue.map((item) => {
-            const key = String(item.tracking || '').trim();
-            const isMatched = records.some(
-              (r) => String(r.tracking || '').trim() === key
-            );
-            const isChecked =
-              typeof item.checked === 'boolean' ? item.checked : (typeof checkedTrackingMap[key] === 'boolean' ? checkedTrackingMap[key] : isMatched)
-
-            return (
-              <label
-                key={`${item.tracking}-${item.idx}`}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginTop: 10,
+                marginBottom: 12,
+                position: 'sticky',
+                top: 0,
+                zIndex: 2,
+                background: 'var(--card, #fff)',
+                padding: '6px 0'
+              }}
+            >
+              <button
+                type="button"
+                className="soft"
+                onClick={() => {
+                  const existingSet = new Set(
+                    records.map((r) => String(r.tracking || '').trim()).filter(Boolean)
+                  );
+                  setBatchQueue((prev) =>
+                    prev.map((item) => {
+                      const inScope =
+                        batchMonthFilter === 'ALL' ||
+                        (item.month || activeMonth) === batchMonthFilter;
+                      if (!inScope) return item;
+                      const key = String(item.tracking || '').trim();
+                      return { ...item, checked: existingSet.has(key) };
+                    })
+                  );
+                }}
               >
-                <input
-                  type="checkbox"
-                  checked={isChecked}
-                onChange={(e) => {
-  const checked = e.target.checked;
-  setCheckedTrackingMap((prev) => ({ ...prev, [key]: checked }));
-  setBatchQueue((prev) =>
-    prev.map((row) =>
-      String(row.tracking || '').trim() === key
-        ? { ...row, checked }
-        : row
-    )
-  );
-}}
-                />
-                <span>{item.tracking}</span>
-                <span>({item.weight}kg)</span>
-                <strong>→ {item.fee} 元</strong>
-                <span>{isMatched ? '已建單' : '未建單'}</span>
-              </label>
-            );
-          })}
-        </div>
-      </div>
+                只勾已建單
+              </button>
+              <button type="button" className="soft" onClick={() => setBatchText('')}>
+                清除草稿
+              </button>
+              <button
+                type="button"
+                className="soft"
+                onClick={() => {
+                  if (!batchPreview.length) return;
+                  const targetMonth =
+                    batchMonthFilter === 'ALL' ? activeMonth : batchMonthFilter;
+                  const batchId = `batch-${Date.now()}`;
+                  const existingSet = new Set(
+                    records.map((r) => String(r.tracking || '').trim()).filter(Boolean)
+                  );
+                  const newRows = batchPreview
+                    .filter((item) => String(item.tracking || '').trim())
+                    .map((item, idx) => {
+                      const key = String(item.tracking || '').trim();
+                      return {
+                        uid: `${batchId}-${idx}-${key}`,
+                        batchId,
+                        month: targetMonth,
+                        tracking: key,
+                        weight: Number(item.weight || 0),
+                        fee: Number(item.fee || 0),
+                        checked: existingSet.has(key)
+                      };
+                    });
+                  setBatchQueue((prev) => [...newRows, ...prev]);
+                  setBatchText('');
+                }}
+              >
+                加入清單（另開一單）
+              </button>
+              <button
+                type="button"
+                className="soft"
+                onClick={() => {
+                  setBatchQueue((prev) =>
+                    batchMonthFilter === 'ALL'
+                      ? []
+                      : prev.filter((item) => (item.month || activeMonth) !== batchMonthFilter)
+                  );
+                }}
+              >
+                {batchMonthFilter === 'ALL' ? '清空全部批次' : `清空 ${formatMonthLabel(batchMonthFilter)} 批次`}
+              </button>
+            </div>
 
-      <div className="modal-actions">
-        <button className="soft" onClick={() => setShowBatchModal(false)}>
-          關閉
-        </button>
-        <button className="primary" onClick={handleApplyBatch}>
-          寫入並同步
-        </button>
-      </div>
+            <div style={{ display: 'grid', gap: 10 }}>
+              {groupedBatchEntries.length ? (
+                groupedBatchEntries.map(([batchId, rows]) => {
+                  const batchMonth = rows[0]?.month || activeMonth;
+                  const batchTotalFee = rows.reduce((s, r) => s + Number(r.fee || 0), 0);
+                  return (
+                    <div
+                      key={batchId}
+                      style={{
+                        border: '1px solid var(--border, #ddd)',
+                        borderRadius: 10,
+                        padding: 10,
+                        display: 'grid',
+                        gap: 6
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: '0.9rem' }}>
+                          {formatMonthLabel(batchMonth)}・單號群組（{rows.length} 筆 / 合計 ${batchTotalFee}）
+                        </strong>
+                        <button
+                          type="button"
+                          className="soft"
+                          onClick={() =>
+                            setBatchQueue((prev) => prev.filter((row) => row.batchId !== batchId))
+                          }
+                        >
+                          刪整單
+                        </button>
+                      </div>
+
+                      {rows.map((item) => {
+                        const key = String(item.tracking || '').trim();
+                        const isMatched = records.some(
+                          (r) => String(r.tracking || '').trim() === key
+                        );
+                        return (
+                          <div
+                            key={item.uid}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'auto 1fr 84px 84px auto auto',
+                              alignItems: 'center',
+                              gap: 6,
+                              fontSize: '0.86rem'
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(item.checked)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setBatchQueue((prev) =>
+                                  prev.map((row) =>
+                                    row.uid === item.uid ? { ...row, checked } : row
+                                  )
+                                );
+                              }}
+                            />
+                            <span>
+                              {key} <small>({isMatched ? '已建單' : '未建單'})</small>
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={item.weight ?? 0}
+                              title="重量 (kg)"
+                              onChange={(e) => {
+                                const weight = Number(e.target.value || 0);
+                                setBatchQueue((prev) =>
+                                  prev.map((row) =>
+                                    row.uid === item.uid ? { ...row, weight } : row
+                                  )
+                                );
+                              }}
+                            />
+                            <input
+                              type="number"
+                              value={item.fee ?? 0}
+                              title="分攤運費"
+                              onChange={(e) => {
+                                const fee = Number(e.target.value || 0);
+                                setBatchQueue((prev) =>
+                                  prev.map((row) =>
+                                    row.uid === item.uid ? { ...row, fee } : row
+                                  )
+                                );
+                              }}
+                            />
+                            <select
+                              value={item.month || activeMonth}
+                              onChange={(e) => {
+                                const month = e.target.value;
+                                setBatchQueue((prev) =>
+                                  prev.map((row) =>
+                                    row.uid === item.uid ? { ...row, month } : row
+                                  )
+                                );
+                              }}
+                            >
+                              {months.map((m) => (
+                                <option key={m} value={m}>
+                                  {formatMonthLabel(m)}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="soft"
+                              onClick={() =>
+                                setBatchQueue((prev) => prev.filter((row) => row.uid !== item.uid))
+                              }
+                            >
+                              移除
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+              ) : (
+                <div style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
+                  此月份尚無集運批次，貼上單號後按「加入清單（另開一單）」。
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions" style={{ marginTop: 14 }}>
+              <button type="button" className="soft" onClick={() => setShowBatchModal(false)}>
+                關閉
+              </button>
+              <button type="button" className="primary" onClick={handleApplyBatch}>
+                寫入並同步
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+         </div>
+)}
     </div>
   );
 }
