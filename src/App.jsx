@@ -47,7 +47,7 @@ const DEFAULT_SYNC_URL =
 
 const PAGES = [
   '首頁', '全消費', '現金', '國泰', '中信', '富邦', '永豐',
-  '拚多多', '蝦皮', '淘寶', '1688'
+  '拚多多', '蝦皮', '淘寶', '1688', '集運'
 ];
 const CHANNELS = ['拚多多', '蝦皮', '1688', '淘寶'];
 const PAYMENT_METHODS = ['國泰', '中信', '富邦', '永豐', '現金'];
@@ -55,7 +55,7 @@ const ALL_SCOPES = [...CHANNELS, ...PAYMENT_METHODS];
 
 const CATEGORIES = [
   '分期 / 貸款', '家庭支出', '個人', '寵物', '飲食',
-  '卡比', '灼墨', '轎車', '送回禮 / 紅包', '回饋 / 點數'
+  '卡比', '灼墨', '轎車', '送回禮 / 紅包', '回饋 / 點數', '集運中轉'
 ];
 
 const STORAGE_RECORDS = 'ledger_react_records_v1';
@@ -104,6 +104,13 @@ function normalizeRecord(row) {
 
 function matchesPage(row, activePage) {
   if (activePage === '首頁' || activePage === '全消費') return true;
+  if (activePage === '集運') {
+    return (
+      row.category === '集運中轉' ||
+      row.channel === '集運' ||
+      Boolean(String(row.tracking || '').trim())
+    );
+  }
   return row.channel === activePage || row.payment === activePage;
 }
 
@@ -182,7 +189,6 @@ const [checkedTrackingMap, setCheckedTrackingMap] = useState(() => {
   const [showTxModal, setShowTxModal] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
 
-  const [showBatchModal, setShowBatchModal] = useState(false);
   const [batchFee, setBatchFee] = useState(657);
   const [batchWeight, setBatchWeight] = useState(12);
   const [batchText, setBatchText] = useState('YT0725082837845,0.34');
@@ -496,7 +502,7 @@ async function handleApplyBatch() {
         </div>
       </header>
 
-      <nav className="tabs">
+<nav className="tabs">
         {PAGES.map((page) => (
           <button
             key={page}
@@ -509,14 +515,7 @@ async function handleApplyBatch() {
             {page}
           </button>
         ))}
-        <button
-          type="button"
-          className="tab tab-action"
-          onClick={() => setShowBatchModal(true)}
-        >
-          集運分攤
-        </button>
-      </nav>
+    </nav>
 
       <main className="container">
         <section className="kpi-grid">
