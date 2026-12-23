@@ -113,7 +113,9 @@ function matchesPage(row, activePage) {
   }
   return row.channel === activePage || row.payment === activePage;
 }
-
+function normalizeTracking(raw) {
+  return String(raw ?? '').trim().toUpperCase();
+}
 function landedCost(row) {
   if (row.category === '集運中轉') return 0;
   return Number(row.amount || 0) + Number(row.fee || 0) + Number(row.shipping || 0);
@@ -432,73 +434,69 @@ function openAddModal() {
   }
 
 async function handleApplyBatch() {
-    const existingSet = new Set(
-      (records || []).map((r) => String(r.tracking || '').trim()).filter(Boolean)
-    );
-    const selectedItems = (batchQueue || []).filter((item) => {
-      const key = String(item.tracking || '').trim();
-      if (!key) return false;
-      if (typeof item.checked === 'boolean') return item.checked;
-      const saved = checkedTrackingMap[key];
-      return typeof saved === 'boolean' ? saved : existingSet.has(key);
-    });
+  const selectedItems = (batchQueue || []).filter((item) => {
+    const key = normalizeTracking(item.tracking);
+    if (!key) return false;
+    if (typeof item.checked === 'boolean') return item.checked;
+    return Boolean(checkedTrackingMap[key]);
+  });
 
-    if (!selectedItems.length) return;
+  if (!selectedItems.length) return;
 
-    const map = new Map(
-      selectedItems.map((x) => [String(x.tracking || '').trim(), x])
-    );
+  const map = new Map(
+    selectedItems.map((x) => [normalizeTracking(x.tracking), x])
+  );
 
-    const matchedKeys = new Set();
-    const updatedRecords = records.map((r) => {
-      const key = String(r.tracking || '').trim();
-      if (!map.has(key)) return r;
-      matchedKeys.add(key);
-      const hit = map.get(key);
-      return {
-        ...r,
-        weight: hit.weight,
-        shipping: hit.fee,
-      };
-    });
+  const matchedKeys = new Set();
+  const updatedRecords = records.map((r) => {
+    const key = normalizeTracking(r.tracking);
+    if (!map.has(key)) return r;
+    matchedKeys.add(key);
+    const hit = map.get(key);
+    return {
+      ...r,
+      weight: Number(hit.weight ?? r.weight ?? 0),
+      shipping: Number(hit.fee ?? r.shipping ?? 0),
+    };
+  });
 
-    const newTransitRows = selectedItems
-      .filter((item) => !matchedKeys.has(String(item.tracking || '').trim()))
-      .map((item, idx) => {
-        const key = String(item.tracking || '').trim();
-        const month = item.month || activeMonth;
-        return normalizeRecord({
-          id: `${Date.now()}-${idx}`,
-          date: `${month}-01`,
-          month,
-          channel: '集運',
-          payment: '',
-          level: '單筆',
-          category: '集運中轉',
-          subcategory: '批次分攤',
-          note: '',
-          item: `集運分攤 ${key}`,
-          tracking: key,
-          weight: Number(item.weight || 0),
-          amount: 0,
-          fee: 0,
-          shipping: Number(item.fee || 0),
-        });
+  const newTransitRows = selectedItems
+    .filter((item) => !matchedKeys.has(normalizeTracking(item.tracking)))
+    .map((item, idx) => {
+      const rawTracking = String(item.tracking || '').trim();
+      const month = item.month || activeMonth;
+      return normalizeRecord({
+        id: `${Date.now()}-${idx}`,
+        date: `${month}-01`,
+        month,
+        channel: '集運',
+        payment: '',
+        level: '單筆',
+        category: '集運中轉',
+        subcategory: '批次分攤',
+        note: '',
+        item: `集運分攤 ${rawTracking}`,
+        tracking: rawTracking,
+        weight: Number(item.weight || 0),
+        amount: 0,
+        fee: 0,
+        shipping: Number(item.fee || 0),
       });
-
-    const next = [...newTransitRows, ...updatedRecords];
-
-    setCheckedTrackingMap((prev) => {
-      const updated = { ...prev };
-      for (const item of selectedItems) {
-        updated[String(item.tracking || '').trim()] = true;
-      }
-      return updated;
     });
 
-    setRecords(next);
-    await pushToCloud(next);
-  }
+  const next = [...newTransitRows, ...updatedRecords];
+
+  setCheckedTrackingMap((prev) => {
+    const updated = { ...prev };
+    for (const item of selectedItems) {
+      updated[normalizeTracking(item.tracking)] = true;
+    }
+    return updated;
+  });
+
+  setRecords(next);
+  await pushToCloud(next);
+}
 
   const maxCat = Math.max(1, ...Object.values(categoryTotals));
   const scopeTotals = Object.fromEntries(
