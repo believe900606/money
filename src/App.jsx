@@ -42,6 +42,15 @@ function formatDateLabel(raw) {
   return str;
 }
 
+function normalizeYearMonth(raw) {
+  const str = String(raw || '').trim();
+  const m = str.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (!m) return '';
+  const monthNum = Number(m[2]);
+  if (monthNum < 1 || monthNum > 12) return '';
+  return `${m[1]}-${String(monthNum).padStart(2, '0')}`;
+}
+
 const DEFAULT_SYNC_URL =
   'https://script.google.com/macros/s/AKfycbwIgy9cqaskybYOKzxpAY6fvaHpL05wPXwSPrV79ZDGVsIrD2eEeRxfxqhsByXHX4Q/exec';
 
@@ -83,10 +92,10 @@ function normalizeRecord(row = {}) {
   const { level: _removedLevel, ...rest } = row;
   const rawChannel = String(rest.channel || '').trim();
   const rawPayment = String(rest.payment || '').trim();
-  const month = String(rest.month || '').trim();
-  const billingMonth = String(
-    rest.billingMonth ?? rest.billing_month ?? month
-  ).trim();
+  const month = normalizeYearMonth(rest.month) || String(rest.month || '').trim();
+  const billingMonth =
+    normalizeYearMonth(rest.billingMonth ?? rest.billing_month) ||
+    String(rest.billingMonth ?? rest.billing_month ?? month).trim();
   const expenseItem = String(
     rest['Expense Items'] ?? rest.expenseItems ?? rest.expense_items ?? rest.item ?? ''
   ).trim();
@@ -262,7 +271,14 @@ export default function App() {
 
   const months = useMemo(
     () =>
-      [...new Set(records.flatMap((r) => [r.month, r.billingMonth]).filter(Boolean))]
+      [
+        ...new Set(
+          records
+            .flatMap((r) => [r.month, r.billingMonth])
+            .map(normalizeYearMonth)
+            .filter(Boolean)
+        )
+      ]
         .sort()
         .reverse(),
     [records]
@@ -297,11 +313,7 @@ export default function App() {
       .map(([cat, subMap]) => ({
         category: cat,
         total: [...subMap.values()].reduce((s, v) => s + v, 0),
-        items: [...subMap.entries()].sort((a, b) => {
-          const lenDiff = b[0].length - a[0].length;
-          if (lenDiff !== 0) return lenDiff;
-          return b[1] - a[1];
-        }),
+        items: [...subMap.entries()].sort((a, b) => b[1] - a[1]),
       }))
       .filter((group) => group.items.length > 0);
   }, [pageRows]);
