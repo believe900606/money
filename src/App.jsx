@@ -51,6 +51,7 @@ const PAGES = [
 ];
 const CHANNELS = ['拚多多', '蝦皮', '1688', '淘寶'];
 const PAYMENT_METHODS = ['國泰', '中信', '富邦', '永豐', '現金'];
+const CARD_PAGES = ['國泰', '中信', '富邦', '永豐'];
 const ALL_SCOPES = [...CHANNELS, ...PAYMENT_METHODS];
 
 const CATEGORIES = [
@@ -64,9 +65,9 @@ const BATCH_CHECKED_STORAGE_KEY = 'ledger_react_batch_checked_v1';
 const EMPTY_FORM = {
   date: '2026-12-01',
   month: '2026-12',
+  billingMonth: '2026-12',
   channel: '蝦皮',
   payment: '國泰',
-  level: '單筆',
   category: '個人',
   subcategory: '',
   note: '',
@@ -79,8 +80,13 @@ const EMPTY_FORM = {
 };
 
 function normalizeRecord(row) {
-  const rawChannel = String(row.channel || '').trim();
-  const rawPayment = String(row.payment || '').trim();
+  const { level: _removedLevel, ...rest } = row;
+  const rawChannel = String(rest.channel || '').trim();
+  const rawPayment = String(rest.payment || '').trim();
+  const month = String(rest.month || '').trim();
+  const billingMonth = String(
+    rest.billingMonth ?? rest.billing_month ?? month
+  ).trim();
 
   let channel = rawChannel;
   let payment = rawPayment;
@@ -94,11 +100,13 @@ function normalizeRecord(row) {
   }
 
   return {
-    ...row,
-    id: String(row.id ?? ''),
+    ...rest,
+    id: String(rest.id ?? ''),
+    month,
+    billingMonth,
     channel,
     payment,
-    note: String(row.note ?? row.memo ?? '').trim()
+    note: String(rest.note ?? rest.memo ?? '').trim()
   };
 }
 
@@ -113,9 +121,11 @@ function matchesPage(row, activePage) {
   }
   return row.channel === activePage || row.payment === activePage;
 }
+
 function normalizeTracking(raw) {
   return String(raw ?? '').trim().toUpperCase();
 }
+
 function landedCost(row) {
   if (row.category === '集運中轉') return 0;
   return Number(row.amount || 0) + Number(row.fee || 0) + Number(row.shipping || 0);
@@ -169,8 +179,8 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [expandedIds, setExpandedIds] = useState([]);
-  const [draftNotes, setDraftNotes] = useState({});
-const [checkedTrackingMap, setCheckedTrackingMap] = useState(() => {
+  const [editingId, setEditingId] = useState(null);
+  const [checkedTrackingMap, setCheckedTrackingMap] = useState(() => {
     try {
       const raw = localStorage.getItem(BATCH_CHECKED_STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : {};
@@ -205,13 +215,15 @@ const [checkedTrackingMap, setCheckedTrackingMap] = useState(() => {
   useEffect(() => {
     localStorage.setItem(STORAGE_URL, syncUrl);
   }, [syncUrl]);
-useEffect(() => {
+
+  useEffect(() => {
     try {
       localStorage.setItem(BATCH_CHECKED_STORAGE_KEY, JSON.stringify(checkedTrackingMap));
     } catch {
       // 忽略儲存空間限制
     }
   }, [checkedTrackingMap]);
+
   useEffect(() => {
     try {
       localStorage.setItem('ledger_react_batch_queue_v1', JSON.stringify(batchQueue));
@@ -219,8 +231,12 @@ useEffect(() => {
       // 忽略儲存空間限制
     }
   }, [batchQueue]);
+
   const months = useMemo(
-    () => [...new Set(records.map((r) => r.month).filter(Boolean))].sort().reverse(),
+    () =>
+      [...new Set(records.flatMap((r) => [r.month, r.billingMonth]).filter(Boolean))]
+        .sort()
+        .reverse(),
     [records]
   );
 
@@ -229,13 +245,22 @@ useEffect(() => {
     return months[0] || new Date().toISOString().slice(0, 7);
   }, [selectedMonth, months]);
 
-  const pageRows = useMemo(
-    () =>
-      records.filter(
-        (r) => r.month === activeMonth && matchesPage(r, activePage)
-      ),
-    [records, activeMonth, activePage]
-  );
+  const pageRows = useMemo(() => {
+    const isCardPage = CARD_PAGES.includes(activePage);
+    return records.filter((r) => {
+      const targetMonth = isCardPage ? (r.billingMonth || r.month) : r.month;
+      return targetMonth === activeMonth && matchesPage(r, activePage);
+    });
+  }, [records, activeMonth, activePage]);
+
+  const subcategoryTotals = useMemo(() => {
+    const map = new Map();
+    pageRows.forEach((r) => {
+      const label = String(r.subcategory || '').trim() || '未填小類';
+      map.set(label, (map.get(label) || 0) + landedCost(r));
+    });
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [pageRows]);
 
   const categoryTotals = useMemo(() => {
     const map = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
@@ -245,7 +270,7 @@ useEffect(() => {
     return map;
   }, [pageRows]);
 
-const visibleRows = useMemo(() => {
+  const visibleRows = useMemo(() => {
     const base = selectedCategory
       ? pageRows.filter((r) => r.category === selectedCategory)
       : pageRows;
@@ -279,51 +304,53 @@ const visibleRows = useMemo(() => {
     () => calcLargestRemainder(batchFee, batchWeight, batchText),
     [batchFee, batchWeight, batchText]
   );
-const recordsRef = useRef(records);
-useEffect(() => {
-  recordsRef.current = records;
-}, [records]);
 
-const pullFromCloud = useCallback(async (silent = false) => {
-  if (!syncUrl || isSyncingRef.current) return;
-  isSyncingRef.current = true;
-  if (!silent) setStatus('自動同步中...');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    const sep = syncUrl.includes('?') ? '&' : '?';
-    const res = await fetch(`${syncUrl}${sep}_t=${Date.now()}`, {
-      cache: 'no-store',
-      signal: controller.signal
-    });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || '讀取失敗');
+  const recordsRef = useRef(records);
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
 
-    const prevRecords = recordsRef.current;
-    const nextRecords = (data.records || []).map((remoteRow) => {
-      const normalized = normalizeRecord(remoteRow);
-      if (!normalized.note) {
-        const cached = prevRecords.find((c) => c.id === normalized.id);
-        if (cached?.note) return { ...normalized, note: cached.note };
-      }
-      return normalized;
-    });
+  const pullFromCloud = useCallback(async (silent = false) => {
+    if (!syncUrl || isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    if (!silent) setStatus('自動同步中...');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const sep = syncUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${syncUrl}${sep}_t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || '讀取失敗');
 
-    setRecords(nextRecords);
-    hasPulledRef.current = true;
-    setStatus(`已同步最新資料（${nextRecords.length} 筆）`);
-  } catch (err) {
-    setStatus(
-      err?.name === 'AbortError'
-        ? '同步逾時，先使用本機資料'
-        : `同步失敗：${err.message}`
-    );
-  } finally {
-    clearTimeout(timer);
-    isSyncingRef.current = false;
-  }
-}, [syncUrl]);
-const [batchMonthFilter, setBatchMonthFilter] = useState('ALL');
+      const prevRecords = recordsRef.current;
+      const nextRecords = (data.records || []).map((remoteRow) => {
+        const normalized = normalizeRecord(remoteRow);
+        if (!normalized.note) {
+          const cached = prevRecords.find((c) => c.id === normalized.id);
+          if (cached?.note) return { ...normalized, note: cached.note };
+        }
+        return normalized;
+      });
+
+      setRecords(nextRecords);
+      hasPulledRef.current = true;
+      setStatus(`已同步最新資料（${nextRecords.length} 筆）`);
+    } catch (err) {
+      setStatus(
+        err?.name === 'AbortError'
+          ? '同步逾時，先使用本機資料'
+          : `同步失敗：${err.message}`
+      );
+    } finally {
+      clearTimeout(timer);
+      isSyncingRef.current = false;
+    }
+  }, [syncUrl]);
+
+  const [batchMonthFilter, setBatchMonthFilter] = useState('ALL');
 
   const pushToCloud = useCallback(async (nextRecords) => {
     if (!syncUrl) return;
@@ -353,6 +380,7 @@ const [batchMonthFilter, setBatchMonthFilter] = useState('ALL');
     }
     return Array.from(map.entries());
   }, [batchQueue, batchMonthFilter, activeMonth]);
+
   useEffect(() => {
     pullFromCloud(false);
   }, [pullFromCloud]);
@@ -373,7 +401,7 @@ const [batchMonthFilter, setBatchMonthFilter] = useState('ALL');
     );
   }
 
-function openAddModal() {
+  function openAddModal() {
     const isShippingPage = activePage === '集運';
     const defaultChannel = isShippingPage
       ? '集運'
@@ -381,10 +409,12 @@ function openAddModal() {
       ? activePage
       : '蝦皮';
     const defaultPayment = PAYMENT_METHODS.includes(activePage) ? activePage : '國泰';
+    setEditingId(null);
     setForm({
       ...EMPTY_FORM,
       date: `${activeMonth}-01`,
       month: activeMonth,
+      billingMonth: activeMonth,
       channel: defaultChannel,
       payment: defaultPayment,
       category: isShippingPage ? '集運中轉' : '個人'
@@ -392,11 +422,34 @@ function openAddModal() {
     setShowTxModal(true);
   }
 
+  function openEditModal(row) {
+    setEditingId(row.id);
+    setForm({
+      date: row.date || `${activeMonth}-01`,
+      month: row.month || activeMonth,
+      billingMonth: row.billingMonth || row.month || activeMonth,
+      channel: row.channel || '蝦皮',
+      payment: row.payment || '國泰',
+      level: row.level || '單筆',
+      category: row.category || '個人',
+      subcategory: row.subcategory || '',
+      note: row.note || '',
+      item: row.item || '',
+      tracking: row.tracking || '',
+      weight: Number(row.weight || 0),
+      amount: Number(row.amount || 0),
+      fee: Number(row.fee || 0),
+      shipping: Number(row.shipping || 0),
+    });
+    setShowTxModal(true);
+  }
+
   async function handleSaveTx(e) {
     e.preventDefault();
-    const id = String(Date.now());
+    const isEdit = Boolean(editingId);
+    const id = isEdit ? editingId : String(Date.now());
     const trimmedNote = form.note.trim();
-    const newRow = normalizeRecord({
+    const updatedRow = normalizeRecord({
       id,
       ...form,
       level: '單筆',
@@ -410,19 +463,16 @@ function openAddModal() {
       shipping: Number(form.shipping || 0)
     });
 
-    const next = [newRow, ...records];
-    setRecords(next);
-    setDraftNotes((prev) => ({ ...prev, [id]: trimmedNote }));
-    setExpandedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    setShowTxModal(false);
-    await pushToCloud(next);
-  }
+    const next = isEdit
+      ? records.map((r) => (r.id === editingId ? updatedRow : r))
+      : [updatedRow, ...records];
 
-  async function handleSaveNote(id, nextNote) {
-    const trimmed = String(nextNote ?? '').trim();
-    const next = records.map((r) => (r.id === id ? { ...r, note: trimmed } : r));
     setRecords(next);
-    setDraftNotes((prev) => ({ ...prev, [id]: trimmed }));
+    if (!isEdit) {
+      setExpandedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    }
+    setEditingId(null);
+    setShowTxModal(false);
     await pushToCloud(next);
   }
 
@@ -433,70 +483,71 @@ function openAddModal() {
     await pushToCloud(next);
   }
 
-async function handleApplyBatch() {
-  const selectedItems = (batchQueue || []).filter((item) => {
-    const key = normalizeTracking(item.tracking);
-    if (!key) return false;
-    if (typeof item.checked === 'boolean') return item.checked;
-    return Boolean(checkedTrackingMap[key]);
-  });
-
-  if (!selectedItems.length) return;
-
-  const map = new Map(
-    selectedItems.map((x) => [normalizeTracking(x.tracking), x])
-  );
-
-  const matchedKeys = new Set();
-  const updatedRecords = records.map((r) => {
-    const key = normalizeTracking(r.tracking);
-    if (!map.has(key)) return r;
-    matchedKeys.add(key);
-    const hit = map.get(key);
-    return {
-      ...r,
-      weight: Number(hit.weight ?? r.weight ?? 0),
-      shipping: Number(hit.fee ?? r.shipping ?? 0),
-    };
-  });
-
-  const newTransitRows = selectedItems
-    .filter((item) => !matchedKeys.has(normalizeTracking(item.tracking)))
-    .map((item, idx) => {
-      const rawTracking = String(item.tracking || '').trim();
-      const month = item.month || activeMonth;
-      return normalizeRecord({
-        id: `${Date.now()}-${idx}`,
-        date: `${month}-01`,
-        month,
-        channel: '集運',
-        payment: '',
-        level: '單筆',
-        category: '集運中轉',
-        subcategory: '批次分攤',
-        note: '',
-        item: `集運分攤 ${rawTracking}`,
-        tracking: rawTracking,
-        weight: Number(item.weight || 0),
-        amount: 0,
-        fee: 0,
-        shipping: Number(item.fee || 0),
-      });
+  async function handleApplyBatch() {
+    const selectedItems = (batchQueue || []).filter((item) => {
+      const key = normalizeTracking(item.tracking);
+      if (!key) return false;
+      if (typeof item.checked === 'boolean') return item.checked;
+      return Boolean(checkedTrackingMap[key]);
     });
 
-  const next = [...newTransitRows, ...updatedRecords];
+    if (!selectedItems.length) return;
 
-  setCheckedTrackingMap((prev) => {
-    const updated = { ...prev };
-    for (const item of selectedItems) {
-      updated[normalizeTracking(item.tracking)] = true;
-    }
-    return updated;
-  });
+    const map = new Map(
+      selectedItems.map((x) => [normalizeTracking(x.tracking), x])
+    );
 
-  setRecords(next);
-  await pushToCloud(next);
-}
+    const matchedKeys = new Set();
+    const updatedRecords = records.map((r) => {
+      const key = normalizeTracking(r.tracking);
+      if (!map.has(key)) return r;
+      matchedKeys.add(key);
+      const hit = map.get(key);
+      return {
+        ...r,
+        weight: Number(hit.weight ?? r.weight ?? 0),
+        shipping: Number(hit.fee ?? r.shipping ?? 0),
+      };
+    });
+
+    const newTransitRows = selectedItems
+      .filter((item) => !matchedKeys.has(normalizeTracking(item.tracking)))
+      .map((item, idx) => {
+        const rawTracking = String(item.tracking || '').trim();
+        const month = item.month || activeMonth;
+        return normalizeRecord({
+          id: `${Date.now()}-${idx}`,
+          date: `${month}-01`,
+          month,
+          billingMonth: month,
+          channel: '集運',
+          payment: '',
+          level: '單筆',
+          category: '集運中轉',
+          subcategory: '批次分攤',
+          note: '',
+          item: `集運分攤 ${rawTracking}`,
+          tracking: rawTracking,
+          weight: Number(item.weight || 0),
+          amount: 0,
+          fee: 0,
+          shipping: Number(item.fee || 0),
+        });
+      });
+
+    const next = [...newTransitRows, ...updatedRecords];
+
+    setCheckedTrackingMap((prev) => {
+      const updated = { ...prev };
+      for (const item of selectedItems) {
+        updated[normalizeTracking(item.tracking)] = true;
+      }
+      return updated;
+    });
+
+    setRecords(next);
+    await pushToCloud(next);
+  }
 
   const maxCat = Math.max(1, ...Object.values(categoryTotals));
   const scopeTotals = Object.fromEntries(
@@ -533,7 +584,7 @@ async function handleApplyBatch() {
         </div>
       </header>
 
-<nav className="tabs">
+      <nav className="tabs">
         {PAGES.map((page) => (
           <button
             key={page}
@@ -546,7 +597,7 @@ async function handleApplyBatch() {
             {page}
           </button>
         ))}
-    </nav>
+      </nav>
 
       <main className="container">
         <section className="kpi-grid">
@@ -589,7 +640,8 @@ async function handleApplyBatch() {
             ))}
           </div>
         </section>
-{activePage === '集運' && (
+
+        {activePage === '集運' && (
           <section className="card" style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <h3 style={{ margin: 0 }}>集運批次整數分攤（最大餘數法）</h3>
@@ -806,6 +858,7 @@ async function handleApplyBatch() {
             </div>
           </section>
         )}
+
         {activePage === '首頁' ? (
           <section className="charts">
             <div className="card">
@@ -880,12 +933,12 @@ async function handleApplyBatch() {
                             <span>細節小類</span>
                             <strong>{r.subcategory || '—'}</strong>
                           </div>
-                       <div className="tx-detail-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-  <span style={{ flexShrink: 0 }}>小計明細</span>
-  <strong style={{ whiteSpace: 'pre-line', textAlign: 'right', wordBreak: 'break-word' }}>
-    {r.note || '—'}
-  </strong>
-</div>
+                          <div className="tx-detail-row" style={{ alignItems: 'flex-start' }}>
+                            <span style={{ flexShrink: 0 }}>小計明細</span>
+                            <strong style={{ whiteSpace: 'pre-line', textAlign: 'right', wordBreak: 'break-word' }}>
+                              {r.note || '—'}
+                            </strong>
+                          </div>
                           <div className="tx-detail-row">
                             <span>帳單金額 / 運費</span>
                             <strong>
@@ -896,41 +949,22 @@ async function handleApplyBatch() {
                             <span>手續費</span>
                             <strong>${Number(r.fee || 0).toLocaleString()}</strong>
                           </div>
-                          {r.tracking && (
-                            <div className="tx-detail-row">
-                              <span>物流編號</span>
-                              <strong>{r.tracking}</strong>
-                            </div>
-                          )}
-                      <div className="tx-detail-row" style={{ marginTop: 4, alignItems: 'flex-start', gap: 8 }}>
-  <textarea
-    rows={2}
-    placeholder={'牙套清潔錠$177\n牙線$80'}
-    value={draftNotes[r.id] ?? r.note ?? ''}
-    onChange={(e) =>
-      setDraftNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
-    }
-    style={{
-      flex: 1,
-      minWidth: 0,
-      padding: '6px 10px',
-      fontSize: '0.84rem',
-      lineHeight: 1.45,
-      resize: 'vertical'
-    }}
-  />
-  <button
-    type="button"
-    className="soft"
-    style={{ flexShrink: 0 }}
-    onClick={() => handleSaveNote(r.id, draftNotes[r.id] ?? r.note ?? '')}
-  >
-    存明細
-  </button>
-</div>
+
                           <div className="tx-card-bottom">
-                            <span className="tx-sub">歸屬月：{formatMonthLabel(r.month)}</span>
-                            <button className="soft" onClick={() => handleDelete(r.id)}>刪除</button>
+                            <span className="tx-sub">
+                              歸屬月：{formatMonthLabel(r.month)}
+                              {r.payment && r.payment !== '現金'
+                                ? `・帳單月：${formatMonthLabel(r.billingMonth || r.month)}`
+                                : ''}
+                            </span>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              <button type="button" className="soft" onClick={() => openEditModal(r)}>
+                                編輯
+                              </button>
+                              <button type="button" className="soft" onClick={() => handleDelete(r.id)}>
+                                刪除
+                              </button>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -938,145 +972,170 @@ async function handleApplyBatch() {
                   );
                 })
               ) : (
-                <div style={{ color: 'var(--muted)' }}>此分頁該月份沒有紀錄</div>
+                <div style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
+                  此月份尚無紀錄
+                </div>
               )}
             </div>
+          </section>
+        )}
 
-            <div className="tx-table-wrap table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>日期</th>
-                    <th>通路</th>
-                    <th>支出方式</th>
-                    <th>大類</th>
-                    <th>細節小類</th>
-                    <th>小計明細</th>
-                    <th>商品</th>
-                    <th>物流編號</th>
-                    <th className="num">帳單金額</th>
-                    <th className="num">運費</th>
-                    <th className="num">落地成本</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleRows.length ? (
-                    visibleRows.map((r) => (
-                      <tr key={r.id}>
-                        <td>{formatDateLabel(r.date)}</td>
-                        <td>{r.channel || '—'}</td>
-                        <td>{r.payment || '—'}</td>
-                        <td>{r.category}</td>
-                        <td>{r.subcategory ? <span className="sub-tag">{r.subcategory}</span> : '—'}</td>
-                        <td>{r.note || '—'}</td>
-                        <td>{r.item}</td>
-                        <td>{r.tracking || '—'}</td>
-                        <td className="num">{Number(r.amount || 0).toLocaleString()}</td>
-                        <td className="num">{Number(r.shipping || 0).toLocaleString()}</td>
-                        <td className="num"><strong>{landedCost(r).toLocaleString()}</strong></td>
-                        <td><button className="soft" onClick={() => handleDelete(r.id)}>刪除</button></td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={12} style={{ color: 'var(--muted)' }}>
-                        此分頁該月份沒有紀錄
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+        {subcategoryTotals.length > 0 && (
+          <section className="card" style={{ marginTop: 12 }}>
+            <h4 style={{ margin: '0 0 8px' }}>小類統計（{formatMonthLabel(activeMonth)}）</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {subcategoryTotals.map(([sub, sum]) => (
+                <span key={sub} className="tx-badge">
+                  {sub}：${sum.toLocaleString()}
+                </span>
+              ))}
             </div>
           </section>
         )}
       </main>
 
       {showTxModal && (
-        <div className="modal-backdrop">
-          <form className="modal" onSubmit={handleSaveTx}>
-            <h3>新增消費</h3>
-            <div className="form-grid">
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setEditingId(null);
+            setShowTxModal(false);
+          }}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>{editingId ? '編輯消費' : '新增消費'}</h3>
+            <form onSubmit={handleSaveTx} className="form-grid">
               <label>
-                交易日
-                <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+                日期
+                <input
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => setForm({ ...form, date: e.target.value })}
+                />
               </label>
               <label>
                 歸屬月
-                <input type="month" value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })} required />
+                <input
+                  type="month"
+                  value={form.month}
+                  onChange={(e) => setForm({ ...form, month: e.target.value })}
+                />
+              </label>
+              <label>
+                信用卡月份（對帳用）
+                <input
+                  type="month"
+                  value={form.billingMonth}
+                  onChange={(e) => setForm({ ...form, billingMonth: e.target.value })}
+                />
               </label>
               <label>
                 通路
-                <select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
-                  {CHANNELS.map((c) => <option key={c} value={c}>{c}</option>)}
+                <select
+                  value={form.channel}
+                  onChange={(e) => setForm({ ...form, channel: e.target.value })}
+                >
+                  {['一般消費', '集運', ...CHANNELS].map((ch) => (
+                    <option key={ch} value={ch}>{ch}</option>
+                  ))}
                 </select>
               </label>
               <label>
                 支出方式
-                <select value={form.payment} onChange={(e) => setForm({ ...form, payment: e.target.value })}>
-                  {PAYMENT_METHODS.map((p) => <option key={p} value={p}>{p}</option>)}
+                <select
+                  value={form.payment}
+                  onChange={(e) => setForm({ ...form, payment: e.target.value })}
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm} value={pm}>{pm}</option>
+                  ))}
                 </select>
               </label>
               <label>
-                消費類別（大類）
-                <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                消費類別
+                <select
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                >
+                  {CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
                 </select>
               </label>
               <label>
-                細節小類（展開後顯示）
+                細節小類
                 <input
                   type="text"
-                  placeholder="例如：貓砂、早餐、分期第2期"
                   value={form.subcategory}
                   onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
                 />
               </label>
               <label>
-                小計明細／備註
+                品項名稱
                 <input
                   type="text"
-                  placeholder="例如：牙套清潔錠$177+牙線$80=$257"
+                  value={form.item}
+                  onChange={(e) => setForm({ ...form, item: e.target.value })}
+                />
+              </label>
+              <label>
+                帳單金額
+                <input
+                  type="number"
+                  value={form.amount}
+                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                />
+              </label>
+              <label>
+                運費
+                <input
+                  type="number"
+                  value={form.shipping}
+                  onChange={(e) => setForm({ ...form, shipping: e.target.value })}
+                />
+              </label>
+              <label>
+                手續費
+                <input
+                  type="number"
+                  value={form.fee}
+                  onChange={(e) => setForm({ ...form, fee: e.target.value })}
+                />
+              </label>
+              <label>
+                追蹤單號
+                <input
+                  type="text"
+                  value={form.tracking}
+                  onChange={(e) => setForm({ ...form, tracking: e.target.value })}
+                />
+              </label>
+              <label style={{ gridColumn: '1 / -1' }}>
+                小計明細／備註
+                <textarea
+                  rows={3}
+                  placeholder={'牙套清潔錠$177\n牙線$80'}
                   value={form.note}
                   onChange={(e) => setForm({ ...form, note: e.target.value })}
                 />
               </label>
-              <label>
-                商品名稱
-                <input
-                  type="text"
-                  placeholder="例如：蝦皮-牙套類"
-                  value={form.item}
-                  onChange={(e) => setForm({ ...form, item: e.target.value })}
-                  required
-                />
-              </label>
-              <label>
-                物流編號
-                <input value={form.tracking} onChange={(e) => setForm({ ...form, tracking: e.target.value })} />
-              </label>
-              <label>
-                重量 (kg)
-                <input type="number" step="0.01" value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} />
-              </label>
-              <label>
-                帳單金額（對卡費）
-                <input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-              </label>
-              <label>
-                手續費
-                <input type="number" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} />
-              </label>
-              <label>
-                運費分攤
-                <input type="number" value={form.shipping} onChange={(e) => setForm({ ...form, shipping: e.target.value })} />
-              </label>
-            </div>
- <div className="modal-actions">
-              <button type="button" className="soft" onClick={() => setShowTxModal(false)}>取消</button>
-              <button type="submit" className="primary">儲存並同步</button>
-            </div>
-          </form>
+              <div className="modal-actions" style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="soft"
+                  onClick={() => {
+                    setEditingId(null);
+                    setShowTxModal(false);
+                  }}
+                >
+                  取消
+                </button>
+                <button type="submit" className="primary">
+                  儲存
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
