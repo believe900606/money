@@ -120,7 +120,7 @@ function normalizeRecord(row = {}) {
     item: expenseItem,
     channel,
     payment,
-    note: String(rest.note ?? rest.memo ?? '').trim()
+    note: String(rest.note ?? rest.memo ?? '').replace(/\r\n/g, '\n').trim()
   };
 }
 
@@ -498,7 +498,7 @@ export default function App() {
     e.preventDefault();
     const isEdit = Boolean(editingId);
     const id = isEdit ? String(editingId) : String(Date.now());
-    const trimmedNote = form.note.trim();
+    const trimmedNote = form.note.replace(/\r\n/g, '\n').trim();
     const trimmedItem = form.item.trim();
     deletedIdsRef.current.delete(id);
 
@@ -962,6 +962,11 @@ export default function App() {
                 visibleRows.map((r) => {
                   const isOpen = expandedIds.includes(r.id);
                   const title = r['Expense Items'] || r.item || '未命名項目';
+                  const noteLines = String(r.note || '')
+                    .replace(/\r\n/g, '\n')
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .filter(Boolean);
                   return (
                     <article
                       key={r.id}
@@ -1006,10 +1011,24 @@ export default function App() {
                               <strong>{r.weight} kg</strong>
                             </div>
                           )}
-                          {r.note && (
-                            <div className="tx-detail-row">
-                              <span>備註</span>
-                              <strong>{r.note}</strong>
+                          {noteLines.length > 0 && (
+                            <div className="tx-detail-row" style={{ alignItems: 'flex-start' }}>
+                              <span style={{ flexShrink: 0 }}>備註</span>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'flex-end',
+                                  gap: 2,
+                                  textAlign: 'right',
+                                }}
+                              >
+                                {noteLines.map((line, i) => (
+                                  <strong key={i} style={{ lineHeight: 1.45 }}>
+                                    {line}
+                                  </strong>
+                                ))}
+                              </div>
                             </div>
                           )}
                           <div className="tx-card-bottom">
