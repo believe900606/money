@@ -253,13 +253,25 @@ export default function App() {
     });
   }, [records, activeMonth, activePage]);
 
-  const subcategoryTotals = useMemo(() => {
-    const map = new Map();
+  const subcategoryByCategory = useMemo(() => {
+    const catMap = new Map();
+    CATEGORIES.forEach((cat) => catMap.set(cat, new Map()));
+
     pageRows.forEach((r) => {
+      const cat = CATEGORIES.includes(r.category) ? r.category : '未分類';
+      if (!catMap.has(cat)) catMap.set(cat, new Map());
+      const subMap = catMap.get(cat);
       const label = String(r.subcategory || '').trim() || '未填小類';
-      map.set(label, (map.get(label) || 0) + landedCost(r));
+      subMap.set(label, (subMap.get(label) || 0) + landedCost(r));
     });
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+
+    return [...catMap.entries()]
+      .map(([cat, subMap]) => ({
+        category: cat,
+        total: [...subMap.values()].reduce((s, v) => s + v, 0),
+        items: [...subMap.entries()].sort((a, b) => b[1] - a[1]),
+      }))
+      .filter((group) => group.items.length > 0);
   }, [pageRows]);
 
   const categoryTotals = useMemo(() => {
@@ -980,14 +992,36 @@ export default function App() {
           </section>
         )}
 
-        {subcategoryTotals.length > 0 && (
+        {subcategoryByCategory.length > 0 && (
           <section className="card" style={{ marginTop: 12 }}>
-            <h4 style={{ margin: '0 0 8px' }}>小類統計（{formatMonthLabel(activeMonth)}）</h4>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {subcategoryTotals.map(([sub, sum]) => (
-                <span key={sub} className="tx-badge">
-                  {sub}：${sum.toLocaleString()}
-                </span>
+            <h4 style={{ margin: '0 0 12px' }}>小類統計（{formatMonthLabel(activeMonth)}）</h4>
+            <div className="cat-grid">
+              {subcategoryByCategory.map((group) => (
+                <div
+                  key={group.category}
+                  className="cat-tile"
+                  style={{ textAlign: 'left', cursor: 'default' }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'baseline',
+                      marginBottom: 8
+                    }}
+                  >
+                    <strong className="cat-name">{group.category}</strong>
+                    <span className="cat-amt">${group.total.toLocaleString()}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.85rem' }}>
+                    {group.items.map(([sub, sum]) => (
+                      <div key={sub} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span>{sub}</span>
+                        <strong>${sum.toLocaleString()}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </section>
