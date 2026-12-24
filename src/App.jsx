@@ -56,7 +56,7 @@ const ALL_SCOPES = [...CHANNELS, ...PAYMENT_METHODS];
 
 const CATEGORIES = [
   '分期 / 貸款', '家庭支出', '個人', '寵物 - 鼻鼻', '寵物 - 鵝鴨','飲食',
-  '卡比', '灼墨', '轎車', '送回禮 / 紅包', '回饋 / 點數', '集運中轉'
+  '卡比', '灼墨', '轎車', '送回禮 / 紅包', '回饋 / 點數', '已退款 / 其他','集運中轉'
 ];
 
 const STORAGE_RECORDS = 'ledger_react_records_v1';
