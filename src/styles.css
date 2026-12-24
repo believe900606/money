@@ -292,14 +292,22 @@ th {
   padding: 16px;
 }
 
-.modal {
+.modal,
+.modal-card {
   width: min(740px, 100%);
   max-height: 90vh;
   overflow-y: auto;
   background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   padding: 24px;
   box-shadow: 0 20px 50px rgba(44, 42, 41, 0.18);
+}
+
+.modal h3,
+.modal-card h3 {
+  margin: 0 0 16px;
 }
 
 .form-grid {
@@ -328,12 +336,16 @@ th {
 }
 
 .tx-card-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 10px;
+  visibility: visible;
+  opacity: 1;
 }
 
 .tx-card {
+  display: block;
+  visibility: visible;
+  opacity: 1;
   background: #fff;
   border: 1px solid #e7e2da;
   border-radius: 14px;
@@ -452,23 +464,14 @@ th {
 
 @media (min-width: 768px) {
   .tx-card-list {
-    display: none;
+    display: grid;
+    gap: 10px;
+    visibility: visible;
+    opacity: 1;
   }
 
   .tx-table-wrap {
     display: block;
     overflow-x: auto;
   }
-}
-.tx-card-list {
-  display: grid;
-  gap: 10px;
-  visibility: visible;
-  opacity: 1;
-}
-
-.tx-card {
-  display: block;
-  visibility: visible;
-  opacity: 1;
 }
