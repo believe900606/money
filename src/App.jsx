@@ -253,7 +253,7 @@ export default function App() {
     });
   }, [records, activeMonth, activePage]);
 
-  const subcategoryByCategory = useMemo(() => {
+const subcategoryByCategory = useMemo(() => {
     const catMap = new Map();
     CATEGORIES.forEach((cat) => catMap.set(cat, new Map()));
 
@@ -269,7 +269,12 @@ export default function App() {
       .map(([cat, subMap]) => ({
         category: cat,
         total: [...subMap.values()].reduce((s, v) => s + v, 0),
-        items: [...subMap.entries()].sort((a, b) => b[1] - a[1]),
+        items: [...subMap.entries()].sort((a, b) => {
+          const lenDiff = b[0].length - a[0].length;
+          if (lenDiff !== 0) return lenDiff;
+          if (b[1] !== a[1]) return b[1] - a[1];
+          return a[0].localeCompare(b[0], 'zh-Hant');
+        }),
       }))
       .filter((group) => group.items.length > 0);
   }, [pageRows]);
@@ -992,32 +997,63 @@ export default function App() {
           </section>
         )}
 
-        {subcategoryByCategory.length > 0 && (
+{subcategoryByCategory.length > 0 && (
           <section className="card" style={{ marginTop: 12 }}>
             <h4 style={{ margin: '0 0 12px' }}>小類統計（{formatMonthLabel(activeMonth)}）</h4>
-            <div className="cat-grid">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+                gap: 12,
+                alignItems: 'start',
+              }}
+            >
               {subcategoryByCategory.map((group) => (
                 <div
                   key={group.category}
-                  className="cat-tile"
-                  style={{ textAlign: 'left', cursor: 'default' }}
+                  style={{
+                    border: '1px solid var(--border, #e5e2dc)',
+                    borderRadius: 14,
+                    padding: '14px 16px',
+                    background: 'var(--surface, #fff)',
+                  }}
                 >
                   <div
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'baseline',
-                      marginBottom: 8
+                      gap: 12,
+                      paddingBottom: 10,
+                      marginBottom: 8,
+                      borderBottom: '1px solid var(--border, #ece9e2)',
                     }}
                   >
-                    <strong className="cat-name">{group.category}</strong>
-                    <span className="cat-amt">${group.total.toLocaleString()}</span>
+                    <strong style={{ fontSize: '0.98rem' }}>{group.category}</strong>
+                    <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      ${group.total.toLocaleString()}
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.85rem' }}>
-                    {group.items.map(([sub, sum]) => (
-                      <div key={sub} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                        <span>{sub}</span>
-                        <strong>${sum.toLocaleString()}</strong>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {group.items.map(([sub, sum], idx) => (
+                      <div
+                        key={sub}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: 12,
+                          padding: '6px 8px',
+                          borderRadius: 8,
+                          fontSize: '0.86rem',
+                          background: idx % 2 === 1 ? 'rgba(0, 0, 0, 0.025)' : 'transparent',
+                        }}
+                      >
+                        <span style={{ wordBreak: 'break-word', lineHeight: 1.35 }}>{sub}</span>
+                        <strong style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                          ${sum.toLocaleString()}
+                        </strong>
                       </div>
                     ))}
                   </div>

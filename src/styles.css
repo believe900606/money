@@ -460,3 +460,15 @@ th {
     overflow-x: auto;
   }
 }
+.tx-card-list {
+  display: grid;
+  gap: 10px;
+  visibility: visible;
+  opacity: 1;
+}
+
+.tx-card {
+  display: block;
+  visibility: visible;
+  opacity: 1;
+}
